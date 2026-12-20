@@ -1,8 +1,8 @@
 # AI Factory Series 03｜LINE → Orca → Agent 萬能小幫手（高鐵快車道 × Muse 研究 × 家庭群組）
 
 > **📚 AI Factory 開源系列導覽**  
-> [Series 00｜多鏡頭腦力激盪](https://github.com/TaylorShiehUSI/ai-factory-multi-lens-brainstorm) → [Series 01｜5 分鐘雙 Agent 起手式](https://github.com/TaylorShiehUSI/orca-dual-agent-quickstart) → [Series 02｜軟體開發閉環手冊](https://github.com/TaylorShiehUSI/dual-ai-worktree-loop-playbook) → **📍 本篇：Series 03｜LINE + GAS + Muse 生活實戰** → [Core｜總架構與治理藍圖](https://github.com/TaylorShiehUSI/local-ai-factory)  
-> **目前位置**：`Series 03`（生活交易實戰範本，對應六大場景 S6：LINE 私聊／家庭群組 → GAS/Sheet 私有佇列 → 本機 Pull → 雙路分流 ＋ T-EX 手動斷路器）｜**建議下一步**：[Core｜總架構與治理藍圖](https://github.com/TaylorShiehUSI/local-ai-factory)
+> [Series 00｜多鏡頭腦力激盪](https://github.com/TaylorShiehUSI/ai-factory-multi-lens-brainstorm) → [Series 01｜5 分鐘雙 Agent 起手式](https://github.com/TaylorShiehUSI/orca-dual-agent-quickstart) → [Series 02｜軟體開發閉環手冊](https://github.com/TaylorShiehUSI/dual-ai-worktree-loop-playbook) → **📍 本篇：Series 03｜LINE + GAS + Muse 生活實戰** → [Series 04｜本機唯讀複核工具](https://github.com/TaylorShiehUSI/ai-factory-local-reviewer) → [Core｜總架構與治理藍圖](https://github.com/TaylorShiehUSI/local-ai-factory)  
+> **目前位置**：`Series 03`（生活交易實戰範本，對應六大場景 S6：LINE 私聊／家庭群組 → GAS/Sheet 私有佇列 → 本機 Pull → 雙路分流 ＋ T-EX 手動斷路器）｜**建議下一步**：[Series 04｜本機唯讀複核工具](https://github.com/TaylorShiehUSI/ai-factory-local-reviewer) 或 [Core｜總架構與治理藍圖](https://github.com/TaylorShiehUSI/local-ai-factory)
 
 一個**免開外網 Tunnel、零主機費用、零第三方伺服器、嚴守交易合規紅線**的 LINE 萬能小幫手：
 - **路由 A（高鐵快車道｜0 Token、1 秒回覆）**：丟一句「`12/28 早上十點 台中出發直達 台北`」，精準回傳 **3 班推薦車次、票價與早鳥試算**，確認後由本人於 **T-EX App** 親自付款取票。
