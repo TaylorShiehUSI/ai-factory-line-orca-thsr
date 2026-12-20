@@ -96,11 +96,28 @@ async function checkPendingApproval() {
 
 export async function resolvePendingApproval(decision) {
   const wantAllow = decision === 'allow'
-  await getMuseBridge()
+  const bridge = await getMuseBridge()
   const pendingDomain = await checkPendingApproval()
   if (!pendingDomain) {
     return { ok: false, message: '目前沒有等待核准的 Muse 請求，對話正常運作中。' }
   }
+
+  // Record current latest assistant message before clicking Allow so we can detect the new reply
+  let beforeLastId = ''
+  let primarySessionId = null
+  try {
+    const list = await bridge.listSessions({ forceLive: true })
+    const primary = list?.sessions?.find((s) => s.isPrimary)
+    primarySessionId = primary?.sessionId || null
+    if (primarySessionId) {
+      const h = await bridge.readHistory({ sessionId: primarySessionId, isPrimary: true, forceLive: true, limit: 10 })
+      const lastAst = [...(h?.messages || [])].reverse().find((m) => m.role === 'assistant')
+      beforeLastId = lastAst?.id || ''
+    }
+  } catch {
+    // ignore snapshot errors
+  }
+
   const targetRegex = wantAllow ? '/^allow$/i' : '/^deny$/i'
   const r = await cachedHeadless.evaluate(
     `(() => {
@@ -116,13 +133,70 @@ export async function resolvePendingApproval(decision) {
     return { ok: false, message: `找不到 Muse 畫面上的 ${wantAllow ? 'Allow' : 'Deny'} 按鈕，請稍後再試。` }
   }
   lastMuseActivityAt = Date.now()
+
+  if (!wantAllow) {
+    return {
+      ok: true,
+      domain: pendingDomain,
+      decision,
+      message: `🛑 已遠端點選「Deny（拒絕）」阻擋 ${pendingDomain}，Muse 已解除暫停恢復正常問答！`,
+    }
+  }
+
+  // After clicking Allow, wait up to 45s for Muse to finish reading the URL and replying
+  let newReply = ''
+  const deadline = Date.now() + 45000
+  let stableCount = 0
+  let prevText = ''
+  while (Date.now() < deadline && primarySessionId) {
+    await new Promise((res) => setTimeout(res, 3000))
+    const stillNeedsApproval = await checkPendingApproval()
+    if (stillNeedsApproval) {
+      return {
+        ok: true,
+        domain: pendingDomain,
+        decision,
+        message: `✅ 已放行 ${pendingDomain}，但 Muse 接著又請求存取「${stillNeedsApproval}」，請再回覆「小幫手 允許」或「小幫手 拒絕」。`,
+      }
+    }
+    try {
+      const h = await bridge.readHistory({ sessionId: primarySessionId, isPrimary: true, forceLive: true, limit: 10 })
+      const lastAst = [...(h?.messages || [])].reverse().find((m) => m.role === 'assistant')
+      const content = String(lastAst?.content || '').trim()
+      if (lastAst && lastAst.id !== beforeLastId && content) {
+        if (content === prevText && !lastAst.isStreaming) {
+          stableCount++
+          if (stableCount >= 2) {
+            newReply = content
+            break
+          }
+        } else {
+          prevText = content
+          stableCount = 0
+        }
+      }
+    } catch {
+      // keep polling until deadline
+    }
+  }
+
+  if (newReply) {
+    lastReplyText = newReply
+    lastMuseActivityAt = Date.now()
+    const trimmed = newReply.length > 3600 ? `${newReply.slice(0, 3600)}…` : newReply
+    return {
+      ok: true,
+      domain: pendingDomain,
+      decision,
+      message: `✅ 已放行 ${pendingDomain}，Muse 回覆如下：\n──────────────\n${trimmed}`,
+    }
+  }
+
   return {
     ok: true,
     domain: pendingDomain,
     decision,
-    message: wantAllow
-      ? `✅ 已遠端點選「Allow（允許）」放行 ${pendingDomain}，Muse 已解除暫停恢復正常！`
-      : `🛑 已遠端點選「Deny（拒絕）」阻擋 ${pendingDomain}，Muse 已解除暫停恢復正常問答！`,
+    message: `✅ 已放行 ${pendingDomain}，但 Muse 讀取網頁時間較長尚未完成，請稍候再問一次即可。`,
   }
 }
 
