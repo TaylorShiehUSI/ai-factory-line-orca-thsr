@@ -36,7 +36,7 @@ loadEnv()
 
 const GAS_URL = (process.env.GAS_WEBAPP_URL || '').trim()
 const POLL_SECRET = (process.env.POLL_SECRET || '').trim()
-const POLL_INTERVAL_MS = Math.max(2000, Number(process.env.POLL_INTERVAL_MS || 4000))
+const POLL_INTERVAL_MS = Math.max(1500, Number(process.env.POLL_INTERVAL_MS || 2000))
 const ENABLE_MUSE_ROUTE = String(process.env.ENABLE_MUSE_ROUTE ?? 'true').toLowerCase() !== 'false'
 
 if (!GAS_URL || !POLL_SECRET) {
@@ -108,7 +108,8 @@ async function handleJob(job) {
     }
 
     const ack = await completeJob(job.id, true, reply)
-    console.log(`[${new Date().toLocaleTimeString()}] ✅ 已回報 LINE（push ok=${ack?.push?.ok}）`)
+    const p = ack?.push || {}
+    console.log(`[${new Date().toLocaleTimeString()}] ✅ 已回報 LINE（mode=${p.mode || 'push'} ok=${p.ok} code=${p.code || ''}${p.ok ? '' : ' ' + (p.body || '')}）`)
   } catch (err) {
     const errMsg = [
       `❌ 無法完成查詢「${cleanText}」`,

@@ -40,7 +40,7 @@ function getQueueSheet_() {
   let sheet = ss.getSheetByName(SHEET_NAME);
   if (!sheet) {
     sheet = ss.insertSheet(SHEET_NAME);
-    sheet.appendRow(['id', 'created_at', 'target_id', 'query_text', 'status', 'result_text', 'updated_at', 'source_type']);
+    sheet.appendRow(['id', 'created_at', 'target_id', 'query_text', 'status', 'result_text', 'updated_at', 'source_type', 'reply_token']);
     sheet.setFrozenRows(1);
   }
   return sheet;
@@ -51,8 +51,8 @@ function jsonResponse_(obj) {
 }
 
 function lineReply_(token, replyToken, text) {
-  if (!token || !replyToken) return;
-  UrlFetchApp.fetch('https://api.line.me/v2/bot/message/reply', {
+  if (!token || !replyToken) return { ok: false, code: 0, body: 'missing token or replyToken' };
+  const res = UrlFetchApp.fetch('https://api.line.me/v2/bot/message/reply', {
     method: 'post',
     contentType: 'application/json',
     headers: { Authorization: 'Bearer ' + token },
@@ -62,6 +62,7 @@ function lineReply_(token, replyToken, text) {
     }),
     muteHttpExceptions: true,
   });
+  return { ok: res.getResponseCode() >= 200 && res.getResponseCode() < 300, code: res.getResponseCode(), body: res.getContentText() };
 }
 
 function linePush_(token, targetId, text) {
@@ -155,12 +156,24 @@ function doPost(e) {
       for (let i = 1; i < rows.length; i++) {
         if (String(rows[i][0]) === String(body.id)) {
           const targetId = String(rows[i][2]);
+          const replyToken = String(rows[i][8] || '');
           const status = body.ok === false ? 'ERROR' : 'DONE';
+          const outText = String(body.resultText || '查詢完成');
           sheet.getRange(i + 1, 5).setValue(status);
-          sheet.getRange(i + 1, 6).setValue(String(body.resultText || ''));
+          sheet.getRange(i + 1, 6).setValue(outText);
           sheet.getRange(i + 1, 7).setValue(new Date().toISOString());
-          const pushRes = linePush_(props.lineToken, targetId, String(body.resultText || '查詢完成'));
-          return jsonResponse_({ ok: true, status: status, push: pushRes });
+
+          // Reply-First (100% FREE & UNLIMITED even in large family groups!); fallback to Push only if replyToken expired
+          let delivery = { mode: 'reply', ok: false, code: 0, body: '' };
+          if (replyToken) {
+            const rRes = lineReply_(props.lineToken, replyToken, outText);
+            delivery = { mode: 'reply', ok: rRes.ok, code: rRes.code, body: rRes.body };
+          }
+          if (!delivery.ok) {
+            const pRes = linePush_(props.lineToken, targetId, outText);
+            delivery = { mode: 'push', ok: pRes.ok, code: pRes.code, body: pRes.body };
+          }
+          return jsonResponse_({ ok: true, status: status, push: delivery });
         }
       }
       return jsonResponse_({ ok: false, error: 'job not found' });
@@ -225,13 +238,8 @@ function doPost(e) {
 
     const jobId = 'job_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
     const now = new Date().toISOString();
-    sheet.appendRow([jobId, now, targetId, text, 'PENDING', '', now, sourceType]);
-
-    lineReply_(
-      props.lineToken,
-      replyToken,
-      `🤖 已收到查詢：「${text}」\n本機萬能小幫手處理中，請稍候幾秒...`
-    );
+    // Save replyToken in column I so local poller can answer via FREE unlimited Reply (0 Push quota!)
+    sheet.appendRow([jobId, now, targetId, text, 'PENDING', '', now, sourceType, replyToken]);
   }
 
   return jsonResponse_({ ok: true });
