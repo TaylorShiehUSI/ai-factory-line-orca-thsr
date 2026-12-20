@@ -118,8 +118,8 @@ async function handleJob(job) {
       '• 高鐵：12/28 早上10點 台中到台北（加「直達」優先排直達車）',
       '• 萬用查詢：問 左營高鐵站附近走路10分鐘商務旅館推薦',
     ].join('\n')
-    await completeJob(job.id, false, errMsg)
-    console.warn(`[${new Date().toLocaleTimeString()}] ⚠️ 任務失敗已回報：${err.message}`)
+    const ack = await completeJob(job.id, false, errMsg)
+    console.warn(`[${new Date().toLocaleTimeString()}] ⚠️ 任務失敗已回報（push ok=${ack?.push?.ok} code=${ack?.push?.code}）：${err.message}`)
   }
 }
 

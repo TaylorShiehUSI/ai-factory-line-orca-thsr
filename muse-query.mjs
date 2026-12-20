@@ -118,7 +118,7 @@ export async function resolvePendingApproval(decision) {
     // ignore snapshot errors
   }
 
-  const targetRegex = wantAllow ? '/^allow$/i' : '/^deny$/i'
+  const targetRegex = wantAllow ? '/^allow(?:\\s+for\\s+this\\s+task)?$/i' : '/^deny$/i'
   const r = await cachedHeadless.evaluate(
     `(() => {
       const btns = [...document.querySelectorAll('button')];
