@@ -229,7 +229,7 @@ export async function askMuse(question, opts = {}) {
     }
 
     // Keep prompt single-line so web composer never splits on newline before submit
-    const prompt = `請用繁體中文簡潔條列重點回答（適合手機 LINE 閱讀，控制在 500 字內，勿加冗長前言）：${cleanQ.replace(/\s+/g, ' ')}`
+    const prompt = `請用繁體中文簡潔條列重點回答（適合手機 LINE 閱讀，控制在 500 字內，勿加冗長前言；請查完直接給最終答案，若查無公開資料也請直接說明，不要先回「正在查／稍後補上」等過渡訊息）：${cleanQ.replace(/\s+/g, ' ')}`
 
     const res = await bridge.sendMessage({
       sessionId,
