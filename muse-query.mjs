@@ -83,8 +83,11 @@ async function checkPendingApproval() {
       `(() => {
         const t = document.body?.innerText || '';
         if (!/Approval required|Needs approval/i.test(t)) return null;
-        const m = t.match(/Needs approval\\s*·\\s*([^\\n]+)/i) || t.match(/Starting with\\s+([^\\n]+)/i);
-        return m ? m[1].trim() : '未知網域';
+        const m =
+          t.match(/Needs approval\\s*·\\s*([^\\n]+)/i) ||
+          t.match(/Allow Muse to access content in\\s+([^?\\n]+)/i) ||
+          t.match(/Starting with\\s+([^\\n]+)/i);
+        return m ? m[1].trim() : '外部網站或服務';
       })()`,
       5000
     )
@@ -118,11 +121,16 @@ export async function resolvePendingApproval(decision) {
     // ignore snapshot errors
   }
 
-  const targetRegex = wantAllow ? '/^allow(?:\\s+for\\s+this\\s+task)?$/i' : '/^deny$/i'
   const r = await cachedHeadless.evaluate(
     `(() => {
-      const btns = [...document.querySelectorAll('button')];
-      const btn = btns.find(b => ${targetRegex}.test((b.innerText || '').trim()));
+      const wantAllow = ${wantAllow ? 'true' : 'false'};
+      const btns = [...document.querySelectorAll('button')].filter(b => b.offsetParent !== null);
+      const btn = btns.find(b => {
+        const label = (b.innerText || '').trim().toLowerCase();
+        return wantAllow
+          ? (label === 'allow' || label === 'allow for this task')
+          : label === 'deny';
+      });
       if (!btn) return { clicked: false };
       btn.click();
       return { clicked: true, label: (btn.innerText || '').trim() };
