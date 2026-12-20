@@ -14,7 +14,8 @@ import { pathToFileURL } from 'node:url'
 let cachedBridge = null
 let cachedHeadless = null
 let lastMuseActivityAt = 0
-const STALE_RELOAD_MS = 15 * 60 * 1000 // Reload muse.ai if idle > 15 min to prevent stale WebSocket
+let lastReplyText = ''
+const STALE_RELOAD_MS = 3 * 60 * 1000 // Reload muse.ai if idle > 3 min to prevent stale WebSocket
 
 function resolveMuseBridgePath() {
   const fromEnv = String(process.env.MUSE_BRIDGE_PATH || '').trim()
@@ -82,37 +83,53 @@ export async function askMuse(question, opts = {}) {
   const bridge = await getMuseBridge()
   await reloadIfStale(false)
 
-  const status = await bridge.checkStatus()
-  if (!status.connected || status.needsLogin) {
-    throw new Error('Muse 尚未連線或需要重新登入（請在 Orca Muse 面板點選「彈窗登入後台靜默版」）')
+  const sendOnce = async () => {
+    const status = await bridge.checkStatus()
+    if (!status.connected || status.needsLogin) {
+      throw new Error('Muse 尚未連線或需要重新登入（請在 Orca Muse 面板點選「彈窗登入後台靜默版」）')
+    }
+
+    const newChat = Boolean(opts.newChat)
+    let sessionId = opts.sessionId ? String(opts.sessionId) : null
+    const isPrimary = !newChat && !sessionId
+    if (isPrimary) {
+      const list = await bridge.listSessions({ forceLive: true })
+      const primary = list?.sessions?.find((s) => s.isPrimary)
+      if (primary) sessionId = primary.sessionId
+    }
+
+    // Keep prompt single-line so web composer never splits on newline before submit
+    const prompt = `請用繁體中文簡潔條列重點回答（適合手機 LINE 閱讀，控制在 500 字內，勿加冗長前言）：${cleanQ.replace(/\s+/g, ' ')}`
+
+    const res = await bridge.sendMessage({
+      sessionId,
+      isPrimary,
+      newChat,
+      text: prompt,
+      includeMessages: false,
+    })
+
+    if (!res?.ok || !res.reply) {
+      throw new Error(res?.error || 'Muse 未回傳有效內容，請稍後再試')
+    }
+    return String(res.reply).trim()
   }
 
-  // Keep prompt single-line so web composer never splits on newline before submit
-  const prompt = `請用繁體中文簡潔條列重點回答（適合手機 LINE 閱讀，控制在 500 字內，勿加冗長前言）：${cleanQ.replace(/\s+/g, ' ')}`
+  let reply = await sendOnce()
 
-  const newChat = Boolean(opts.newChat)
-  let sessionId = opts.sessionId ? String(opts.sessionId) : null
-  const isPrimary = !newChat && !sessionId
-  if (isPrimary) {
-    const list = await bridge.listSessions()
-    const primary = list?.sessions?.find((s) => s.isPrimary)
-    if (primary) sessionId = primary.sessionId
-  }
-
-  const res = await bridge.sendMessage({
-    sessionId,
-    isPrimary,
-    newChat,
-    text: prompt,
-    includeMessages: false,
-  })
-
-  if (!res?.ok || !res.reply) {
-    throw new Error(res?.error || 'Muse 未回傳有效內容，請稍後再試')
+  // Stale-reply guard: if Muse returned the exact previous answer (stale WebSocket / unsent message),
+  // force-reload the page and retry once so we never send a previous question's answer.
+  if (lastReplyText && reply === lastReplyText) {
+    await reloadIfStale(true)
+    reply = await sendOnce()
+    if (reply === lastReplyText) {
+      throw new Error('Muse 頁面連線剛逾時重整，未能取得新回覆，請再傳一次問題即可')
+    }
   }
 
   lastMuseActivityAt = Date.now()
-  return String(res.reply).trim()
+  lastReplyText = reply
+  return reply
 }
 
 export function formatMuseLineMessage(question, reply) {
