@@ -1,0 +1,13 @@
+# Secrets & local environment
+.env
+.env.*
+!.env.example
+
+# Windows shortcuts & logs (may contain local paths / machine metadata)
+*.lnk
+*.log
+
+# Node & OS files
+node_modules/
+.DS_Store
+Thumbs.db
