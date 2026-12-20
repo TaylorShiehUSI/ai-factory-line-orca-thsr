@@ -11,7 +11,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isTHSRQuery, parseQueryText, searchTHSR, formatLineMessage } from './thsr-query.mjs'
-import { askMuse, formatMuseLineMessage } from './muse-query.mjs'
+import { askMuse, formatMuseLineMessage, resolvePendingApproval } from './muse-query.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
@@ -85,7 +85,15 @@ async function handleJob(job) {
 
   try {
     let reply = ''
-    if (isTHSRQuery(cleanText)) {
+    if (/^(?:允許|允许|allow)$/i.test(cleanText)) {
+      console.log(`   ↳ [遠端審批] 執行 Muse Allow...`)
+      const res = await resolvePendingApproval('allow')
+      reply = res.message
+    } else if (/^(?:拒絕|拒绝|deny)$/i.test(cleanText)) {
+      console.log(`   ↳ [遠端審批] 執行 Muse Deny...`)
+      const res = await resolvePendingApproval('deny')
+      reply = res.message
+    } else if (isTHSRQuery(cleanText)) {
       console.log(`   ↳ [路由 A｜高鐵快車道] 查詢高鐵官方時刻表...`)
       const query = parseQueryText(cleanText)
       const result = await searchTHSR(query)

@@ -94,6 +94,38 @@ async function checkPendingApproval() {
   }
 }
 
+export async function resolvePendingApproval(decision) {
+  const wantAllow = decision === 'allow'
+  await getMuseBridge()
+  const pendingDomain = await checkPendingApproval()
+  if (!pendingDomain) {
+    return { ok: false, message: '目前沒有等待核准的 Muse 請求，對話正常運作中。' }
+  }
+  const targetRegex = wantAllow ? '/^allow$/i' : '/^deny$/i'
+  const r = await cachedHeadless.evaluate(
+    `(() => {
+      const btns = [...document.querySelectorAll('button')];
+      const btn = btns.find(b => ${targetRegex}.test((b.innerText || '').trim()));
+      if (!btn) return { clicked: false };
+      btn.click();
+      return { clicked: true, label: (btn.innerText || '').trim() };
+    })()`,
+    8000
+  )
+  if (!r?.value?.clicked) {
+    return { ok: false, message: `找不到 Muse 畫面上的 ${wantAllow ? 'Allow' : 'Deny'} 按鈕，請稍後再試。` }
+  }
+  lastMuseActivityAt = Date.now()
+  return {
+    ok: true,
+    domain: pendingDomain,
+    decision,
+    message: wantAllow
+      ? `✅ 已遠端點選「Allow（允許）」放行 ${pendingDomain}，Muse 已解除暫停恢復正常！`
+      : `🛑 已遠端點選「Deny（拒絕）」阻擋 ${pendingDomain}，Muse 已解除暫停恢復正常問答！`,
+  }
+}
+
 export async function askMuse(question, opts = {}) {
   const cleanQ = String(question || '').trim()
   if (!cleanQ) throw new Error('請輸入想查詢的問題')
@@ -101,7 +133,9 @@ export async function askMuse(question, opts = {}) {
   const bridge = await getMuseBridge()
   const pendingDomain = await checkPendingApproval()
   if (pendingDomain) {
-    throw new Error(`Muse 目前暫停等待您核准網頁存取（${pendingDomain}），請先在 Orca Muse 面板或本機點選 Allow／Deny 解除暫停`)
+    throw new Error(
+      `⏸️ Muse 等待核准存取「${pendingDomain}」。請回覆「小幫手 允許」或「小幫手 拒絕」即可遠端解鎖！`
+    )
   }
   await reloadIfStale(false)
 
@@ -139,8 +173,14 @@ export async function askMuse(question, opts = {}) {
 
   let reply = await sendOnce()
 
-  // Stale-reply guard: if Muse returned the exact previous answer (stale WebSocket / unsent message),
-  // force-reload the page and retry once so we never send a previous question's answer.
+  // Stale-reply guard: check if this query itself triggered a web-access approval prompt,
+  // or if Muse returned the exact previous answer (stale WebSocket / unsent message).
+  const afterApproval = await checkPendingApproval()
+  if (afterApproval) {
+    throw new Error(
+      `⏸️ Muse 需要您核准存取「${afterApproval}」才能繼續。請回覆「小幫手 允許」或「小幫手 拒絕」即可遠端解鎖！`
+    )
+  }
   if (lastReplyText && reply === lastReplyText) {
     await reloadIfStale(true)
     reply = await sendOnce()
