@@ -76,11 +76,33 @@ async function reloadIfStale(force = false) {
   }
 }
 
+async function checkPendingApproval() {
+  if (!cachedHeadless) return null
+  try {
+    const r = await cachedHeadless.evaluate(
+      `(() => {
+        const t = document.body?.innerText || '';
+        if (!/Approval required|Needs approval/i.test(t)) return null;
+        const m = t.match(/Needs approval\\s*·\\s*([^\\n]+)/i) || t.match(/Starting with\\s+([^\\n]+)/i);
+        return m ? m[1].trim() : '未知網域';
+      })()`,
+      5000
+    )
+    return r?.value || null
+  } catch {
+    return null
+  }
+}
+
 export async function askMuse(question, opts = {}) {
   const cleanQ = String(question || '').trim()
   if (!cleanQ) throw new Error('請輸入想查詢的問題')
 
   const bridge = await getMuseBridge()
+  const pendingDomain = await checkPendingApproval()
+  if (pendingDomain) {
+    throw new Error(`Muse 目前暫停等待您核准網頁存取（${pendingDomain}），請先在 Orca Muse 面板或本機點選 Allow／Deny 解除暫停`)
+  }
   await reloadIfStale(false)
 
   const sendOnce = async () => {
