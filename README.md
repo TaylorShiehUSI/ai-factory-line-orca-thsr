@@ -10,22 +10,25 @@
 ## 架構設計
 
 ```text
-手機 LINE
-   │  (1) 傳送「12/28 早上九點 台中到台北」
+手機 LINE（私聊 ／ 家庭群組點名觸發）
+   │  (1) 傳送「高鐵 12/28 早上10點 台中到台北」或「問 左營站附近咖啡廳」
    ▼
 LINE Messaging API Webhook
-   │  (2) HTTPS POST
+   │  (2) HTTPS POST（白名單驗證：ALLOWED_USER_IDS / ALLOWED_GROUP_IDS）
    ▼
 Google Apps Script (gas/Code.gs) ──► Google Sheet 私有佇列 (PENDING)
    ▲                                       │
-   │  (4) 回報結果 + LINE Push 推播         │  (3) 本機每 4 秒主動 Pull (需 POLL_SECRET)
-   └──────────── 本機 poller.mjs ◄─────────┘
-                      │
-                      ▼
-               thsr-query.mjs（查詢台灣高鐵公開時刻表，純唯讀）
-                      │
-                      ▼
-            手機收到 3 班推薦清單 → 使用者於 T-EX App 親自訂票付款取票
+   │  (5) 回報結果 + LINE Push 推播         │  (3) 本機每 4 秒主動 Pull (需 POLL_SECRET)
+   └──────────── 本機 poller.mjs（雙路分流）◄┘
+                 ┌────────────┴────────────┐
+                 │ (4A) 路由 A：高鐵快車道   │ (4B) 路由 B：萬用研究車道
+                 ▼                         ▼
+         thsr-query.mjs            muse-query.mjs
+   （高鐵官方公開時刻表，0 Token）  （強制鎖定隔離無頭 Chrome 連 muse.ai，
+                 │                  含 3 分鐘防斷線重整＋舊回覆攔截）
+                 ▼                         ▼
+      3 班推薦清單 → T-EX App       精簡重點回答 → 直接推播回 LINE
+        由本人親自付款取票               （私聊或家庭群組共享）
 ```
 
 ### 核心安全與合規原則
