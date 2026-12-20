@@ -107,5 +107,13 @@ node thsr-query.mjs "明天下午2點半 台北到左營"
 
 ---
 
+## 實戰驗收截圖（Live Evidence）
+
+以下為家庭 LINE 群組實測「**點名觸發 → GAS 私有佇列 → 本機 Pull → 路由 B（隔離無頭 Muse）→ LINE 群組推播**」的完整現場截圖（零外網 Tunnel、零機敏外洩）：
+
+![家庭群組萬能小幫手實測截圖](docs/evidence/family-group-muse-live.png)
+
+---
+
 ## 免責聲明
 本專案為個人研究與日常效率工具，與台灣高速鐵路股份有限公司（THSR）無任何官方關聯。時刻表、票價與早鳥餘位請一律以台灣高鐵官方網站與 T-EX App 顯示為準。
