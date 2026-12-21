@@ -22,6 +22,8 @@ const SHEET_NAME = 'Queue';
 const CARD_FOLDER_NAME = 'AI-Factory-LINE-Images';
 const MUSE_LOCK_KEY = 'MUSE_LOCK_V6';
 const MUSE_LOCK_TTL_SEC = 90;
+const PC_HEARTBEAT_KEY = 'PC_HEARTBEAT_V6';
+const PC_HEARTBEAT_TTL_SEC = 25;
 
 // In group chats, ONLY messages starting with explicit wake prefixes trigger the bot
 const GROUP_WAKE_REGEX = /^(?:[@＠]?\s*(?:高鐵查票小幫手|高鐵小幫手|萬能小幫手|小幫手)|查高鐵|查高铁|高鐵|高铁|照護|照护|照顧|照顾|失智|長照|长照|查筆記|查笔记|筆記本|笔记本|SOP|sop|工廠|工厂|手冊|手册|問\s+|问\s+|查\s+|muse\s+)/i;
@@ -521,8 +523,9 @@ function doGet(e) {
   }
 
   if (action === 'ping') {
+    CacheService.getScriptCache().put(PC_HEARTBEAT_KEY, String(Date.now()), PC_HEARTBEAT_TTL_SEC);
     const busy = Boolean(CacheService.getScriptCache().get(MUSE_LOCK_KEY));
-    return jsonResponse_({ ok: true, service: 'ai-factory-line-queue', version: '6.0', museBusy: busy, ts: new Date().toISOString() });
+    return jsonResponse_({ ok: true, service: 'ai-factory-line-queue', version: '7.6', museBusy: busy, ts: new Date().toISOString() });
   }
 
   // Secure image proxy: local poller fetches LINE image bytes via GAS so LINE token never leaves GAS
@@ -553,13 +556,23 @@ function doGet(e) {
   }
 
   if (action === 'pull') {
+    // Refresh PC online heartbeat (25s TTL; poller calls every 4s)
+    CacheService.getScriptCache().put(PC_HEARTBEAT_KEY, String(Date.now()), PC_HEARTBEAT_TTL_SEC);
     const lock = LockService.getScriptLock();
     lock.waitLock(10000);
     try {
       const sheet = getQueueSheet_();
       const rows = sheet.getDataRange().getValues();
+      const nowMs = Date.now();
       for (let i = 1; i < rows.length; i++) {
         if (rows[i][4] === 'PENDING') {
+          const createdMs = new Date(rows[i][1]).getTime();
+          // Skip stale jobs older than 90s (e.g. from overnight sleep) so replyToken never wastes compute
+          if (isFinite(createdMs) && nowMs - createdMs > 90000) {
+            sheet.getRange(i + 1, 5).setValue('EXPIRED');
+            sheet.getRange(i + 1, 7).setValue(new Date().toISOString());
+            continue;
+          }
           const now = new Date().toISOString();
           sheet.getRange(i + 1, 5).setValue('PROCESSING');
           sheet.getRange(i + 1, 7).setValue(now);
@@ -757,7 +770,16 @@ function doPost(e) {
       }
     }
 
-    // --- TIER 2: Scarce Local Muse Resource -> GAS Traffic-Light State Machine (IDLE / BUSY) ---
+    // --- TIER 2: Scarce Local Resource (Muse / NotebookLM) -> Heartbeat + Traffic-Light Gate ---
+    if (!cache.get(PC_HEARTBEAT_KEY)) {
+      lineReply_(
+        props.lineToken,
+        replyToken,
+        '😴 家裡電腦目前休眠／離線中，AI 查詢、看圖、畫賀卡與照護手冊暫時下班囉！\n⚡ 高鐵時刻表與台股大盤 24 小時都能隨時秒查。'
+      );
+      continue;
+    }
+
     const jobId = 'job_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
     if (!isApprovalCmd) {
       const lock = LockService.getScriptLock();
