@@ -16,8 +16,8 @@
 
 const SHEET_NAME = 'Queue';
 
-// In group chats, ONLY messages starting with these wake prefixes trigger the bot (prevents spam in family chat)
-const GROUP_WAKE_REGEX = /^(?:[@＠]?\s*(?:高鐵查票小幫手|高鐵小幫手|萬能小幫手|小幫手)|查高鐵|查高铁|高鐵|高铁|看圖|看图|比價|比价|問\s+|问\s+|查\s+|muse\s+)/i;
+// In group chats, ONLY messages starting with explicit wake prefixes trigger the bot (prevents false triggers in family chat)
+const GROUP_WAKE_REGEX = /^(?:[@＠]?\s*(?:高鐵查票小幫手|高鐵小幫手|萬能小幫手|小幫手)|查高鐵|查高铁|高鐵|高铁|問\s+|问\s+|查\s+|muse\s+)/i;
 const IMAGE_INTENT_REGEX = /看圖|看图|這張圖|这张图|這張|这张|比價|比价/;
 
 function getProps_() {
