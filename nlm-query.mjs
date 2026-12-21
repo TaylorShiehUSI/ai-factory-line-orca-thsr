@@ -60,7 +60,7 @@ function getFreePort() {
 export function isNLMQuery(text) {
   const raw = String(text || '').trim()
   if (!raw) return false
-  return /^(?:照護|照护|失智|長照|长照|查筆記|查笔记|筆記本|笔记本|SOP|sop|工廠|工厂|手冊|手册)/.test(raw)
+  return /^(?:照護|照护|照顧|照顾|失智|長照|长照|查筆記|查笔记|筆記本|笔记本|SOP|sop|工廠|工厂|手冊|手册)/.test(raw)
 }
 
 class LocalNlmSession {
@@ -228,7 +228,7 @@ export async function askNotebookLM(question, opts = {}) {
   }
   const cleanQ = String(question || '')
     .trim()
-    .replace(/^(?:照護|照护|長照|长照|查筆記|查笔记|筆記本|笔记本|SOP|sop|工廠|工厂|手冊|手册)\s*[,，:：]?\s*/i, '')
+    .replace(/^(?:照護|照护|照顧|照顾|長照|长照|查筆記|查笔记|筆記本|笔记本|SOP|sop|工廠|工厂|手冊|手册)\s*[,，:：]?\s*/i, '')
     .trim()
   if (!cleanQ) throw new Error('請輸入想查詢的照護或手冊問題')
 
