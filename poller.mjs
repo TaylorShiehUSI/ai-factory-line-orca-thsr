@@ -11,6 +11,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isTHSRQuery, parseQueryText, searchTHSR, formatLineMessage } from './thsr-query.mjs'
+import { isTWSEQuery, queryTWSE } from './twse-query.mjs'
 import { askMuse, formatMuseLineMessage, resolvePendingApproval } from './muse-query.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -119,6 +120,9 @@ async function handleJob(job) {
       const query = parseQueryText(cleanText)
       const result = await searchTHSR(query)
       reply = formatLineMessage(result)
+    } else if (isTWSEQuery(cleanText)) {
+      console.log(`   ↳ [路由 C｜台股官方行情快車道] 直連證交所 MIS ＋ 精準實算均線...`)
+      reply = await queryTWSE(cleanText)
     } else if (ENABLE_MUSE_ROUTE) {
       const museQuestion = cleanText.replace(/^(?:muse|問|问|查)\s+/i, '').trim() || cleanText
       console.log(`   ↳ [路由 B｜Muse 萬用研究車道] 透過隔離無頭 Muse 查詢中...`)
@@ -151,6 +155,7 @@ async function handleJob(job) {
 console.log(`🤖 AI Factory 萬能小幫手本機 Pull Worker 已啟動`)
 console.log(`   • 路由 A：高鐵快車道（官方時刻表，0 Token）`)
 console.log(`   • 路由 B：Muse 萬用研究車道（隔離無頭 Chrome：${ENABLE_MUSE_ROUTE ? '啟用' : '停用'}）`)
+console.log(`   • 路由 C：台股官方行情快車道（TWSE MIS ＋ 精準均線實算，0 Token）`)
 console.log(`   • 輪詢間隔：每 ${POLL_INTERVAL_MS / 1000} 秒｜按 Ctrl+C 停止\n`)
 
 try {
