@@ -47,7 +47,7 @@ if (!GAS_URL || !POLL_SECRET) {
 function stripWakePrefix(text) {
   return String(text || '')
     .trim()
-    .replace(/^(?:[@＠]?\s*(?:高鐵查票小幫手|高鐵小幫手|萬能小幫手|小幫手)\s*[,，:：]?\s*)/i, '')
+    .replace(/^(?:[@＠]?\s*(?:高鐵查票小幫手|高鐵小幫手|萬能小幫手|小幫手)\s*[,，:：]?\s*)+/i, '')
     .trim()
 }
 
