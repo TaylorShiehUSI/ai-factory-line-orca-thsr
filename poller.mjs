@@ -69,18 +69,23 @@ async function fetchJobImage(messageId) {
   return { base64: data.base64, mimeType: data.mimeType || 'image/jpeg' }
 }
 
-async function completeJob(id, ok, resultText) {
+async function completeJob(id, ok, resultText, generatedImage = null) {
+  const payload = {
+    action: 'complete',
+    secret: POLL_SECRET,
+    id,
+    ok,
+    resultText,
+  }
+  if (generatedImage?.base64) {
+    payload.imageBase64 = generatedImage.base64
+    payload.imageMimeType = generatedImage.mimeType || 'image/jpeg'
+  }
   const res = await fetch(GAS_URL, {
     method: 'POST',
     redirect: 'follow',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      action: 'complete',
-      secret: POLL_SECRET,
-      id,
-      ok,
-      resultText,
-    }),
+    body: JSON.stringify(payload),
   })
   if (!res.ok) throw new Error(`GAS complete HTTP ${res.status}`)
   return res.json()
@@ -94,6 +99,7 @@ async function handleJob(job) {
 
   try {
     let reply = ''
+    let generatedImage = null
     if (/^(?:允許|允许|allow)$/i.test(cleanText)) {
       console.log(`   ↳ [遠端審批] 執行 Muse Allow...`)
       const res = await resolvePendingApproval('allow')
@@ -116,13 +122,16 @@ async function handleJob(job) {
     } else if (ENABLE_MUSE_ROUTE) {
       const museQuestion = cleanText.replace(/^(?:muse|問|问|查)\s+/i, '').trim() || cleanText
       console.log(`   ↳ [路由 B｜Muse 萬用研究車道] 透過隔離無頭 Muse 查詢中...`)
-      const museReply = await askMuse(museQuestion)
-      reply = formatMuseLineMessage(museQuestion, museReply)
+      const out = await askMuse(museQuestion, { returnObject: true })
+      generatedImage = out.generatedImage || null
+      reply = generatedImage
+        ? `🎨 萬能小幫手（Muse 生圖）\n💬 需求：${museQuestion.slice(0, 80)}\n${out.text}`
+        : formatMuseLineMessage(museQuestion, out.text)
     } else {
       throw new Error('目前未啟用 Muse 萬用路由，請輸入高鐵起訖站（如：明天早上9點 台北到左營）')
     }
 
-    const ack = await completeJob(job.id, true, reply)
+    const ack = await completeJob(job.id, true, reply, generatedImage)
     const p = ack?.push || {}
     console.log(`[${new Date().toLocaleTimeString()}] ✅ 已回報 LINE（mode=${p.mode || 'push'} ok=${p.ok} code=${p.code || ''}${p.ok ? '' : ' ' + (p.body || '')}）`)
   } catch (err) {

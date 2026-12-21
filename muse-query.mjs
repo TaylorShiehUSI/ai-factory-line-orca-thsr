@@ -235,6 +235,52 @@ async function attachImageInMemory(image) {
   }
 }
 
+async function extractGeneratedImageAsJpeg(messages) {
+  if (!cachedHeadless || !Array.isArray(messages) || !messages.length) return null
+  const recentAst = [...messages].reverse().slice(0, 3).filter((m) => m.role === 'assistant')
+  let imgMedia = null
+  for (const m of recentAst) {
+    const found = (m.media || []).find((x) => x.kind === 'image' && (x.blobUrl || x.path))
+    if (found) {
+      imgMedia = found
+      break
+    }
+  }
+  if (!imgMedia?.blobUrl) return null
+
+  // Convert blob (often image/webp) to JPEG in browser memory via Canvas so LINE image message displays universally
+  const r = await cachedHeadless.evaluate(
+    `(async () => {
+      const resp = await fetch(${JSON.stringify(imgMedia.blobUrl)});
+      const blob = await resp.blob();
+      const bmp = await createImageBitmap(blob);
+      const maxDim = 1280;
+      const scale = Math.min(1, maxDim / Math.max(bmp.width, bmp.height));
+      const w = Math.max(1, Math.round(bmp.width * scale));
+      const h = Math.max(1, Math.round(bmp.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(bmp, 0, 0, w, h);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+      const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
+      return { ok: true, base64, mimeType: 'image/jpeg', width: w, height: h };
+    })()`,
+    20000
+  )
+  if (!r?.value?.ok || !r.value.base64) return null
+  return { base64: r.value.base64, mimeType: r.value.mimeType || 'image/jpeg' }
+}
+
+function isImageGenIntent(text) {
+  return /生一張|生一张|畫一張|画一张|生成.*(?:圖|图|賀卡|贺卡|卡片|海報|海报)|做一張.*(?:圖|图|賀卡|贺卡|卡片)|賀卡|贺卡/.test(
+    String(text || '')
+  )
+}
+
 function buildMusePrompt(cleanQ, hasImage) {
   const q = cleanQ.replace(/\s+/g, ' ')
   if (hasImage) {
@@ -242,6 +288,9 @@ function buildMusePrompt(cleanQ, hasImage) {
       ? '請先辨識圖片中的商品名稱、品牌與容量規格，再搜尋台灣常見通路（如 Momo、PChome、蝦皮、好市多或官網）整理目前參考價格區間與購買建議。'
       : '請先看懂這張圖片內容，再依使用者意圖簡潔回答。'
     return `請用繁體中文簡潔條列重點回答（適合手機 LINE 閱讀，控制在 500 字內，勿加冗長前言；請查完直接給最終答案，不要先回「正在查／稍後補上」等過渡訊息）。${extraHint}使用者需求：${q}`
+  }
+  if (isImageGenIntent(q)) {
+    return `請直接生成一張精美圖片並附上圖片回覆（不要只給文字描述，請實際生圖）：${q}`
   }
   return `請用繁體中文簡潔條列重點回答（適合手機 LINE 閱讀，控制在 500 字內，勿加冗長前言；請查完直接給最終答案，若查無公開資料也請直接說明，不要先回「正在查／稍後補上」等過渡訊息）：${q}`
 }
@@ -281,21 +330,31 @@ export async function askMuse(question, opts = {}) {
     // Keep prompt single-line so web composer never splits on newline before submit
     const prompt = buildMusePrompt(cleanQ, Boolean(opts.image?.base64))
 
+    const wantImageGen = !opts.image?.base64 && isImageGenIntent(cleanQ)
     const res = await bridge.sendMessage({
       sessionId,
       isPrimary,
       newChat,
       text: prompt,
-      includeMessages: false,
+      includeMessages: wantImageGen,
     })
 
-    if (!res?.ok || !res.reply) {
+    if (!res?.ok || (!res.reply && !wantImageGen)) {
       throw new Error(res?.error || 'Muse 未回傳有效內容，請稍後再試')
     }
-    return String(res.reply).trim()
+
+    let generatedImage = null
+    if (wantImageGen) {
+      generatedImage = await extractGeneratedImageAsJpeg(res.messages)
+    }
+
+    return {
+      text: String(res.reply || (generatedImage ? '🎨 圖片已生成完成！' : '')).trim(),
+      generatedImage,
+    }
   }
 
-  let reply = await sendOnce()
+  let out = await sendOnce()
 
   // Stale-reply guard: check if this query itself triggered a web-access approval prompt,
   // or if Muse returned the exact previous answer (stale WebSocket / unsent message).
@@ -305,17 +364,17 @@ export async function askMuse(question, opts = {}) {
       `⏸️ Muse 需要您核准存取「${afterApproval}」才能繼續。請回覆「小幫手 允許」或「小幫手 拒絕」即可遠端解鎖！`
     )
   }
-  if (lastReplyText && reply === lastReplyText) {
+  if (!out.generatedImage && lastReplyText && out.text === lastReplyText) {
     await reloadIfStale(true)
-    reply = await sendOnce()
-    if (reply === lastReplyText) {
+    out = await sendOnce()
+    if (!out.generatedImage && out.text === lastReplyText) {
       throw new Error('Muse 頁面連線剛逾時重整，未能取得新回覆，請再傳一次問題即可')
     }
   }
 
   lastMuseActivityAt = Date.now()
-  lastReplyText = reply
-  return reply
+  lastReplyText = out.text
+  return opts.returnObject ? out : out.text
 }
 
 export function formatMuseLineMessage(question, reply, hasImage = false) {

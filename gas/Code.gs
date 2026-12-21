@@ -15,6 +15,33 @@
  */
 
 const SHEET_NAME = 'Queue';
+const CARD_FOLDER_NAME = 'AI-Factory-LINE-Images';
+
+// Run this once manually in Apps Script editor if upgrading from v4 to grant DriveApp permission
+function authorizeDrive() {
+  const folder = getImageFolder_();
+  Logger.log('Drive folder ready: ' + folder.getName() + ' (' + folder.getId() + ')');
+}
+
+function getImageFolder_() {
+  const it = DriveApp.getFoldersByName(CARD_FOLDER_NAME);
+  if (it.hasNext()) return it.next();
+  return DriveApp.createFolder(CARD_FOLDER_NAME);
+}
+
+function saveImageToDriveUrl_(base64, mimeType, jobId) {
+  const bytes = Utilities.base64Decode(base64);
+  const ext = (mimeType || '').indexOf('png') !== -1 ? 'png' : 'jpg';
+  const blob = Utilities.newBlob(bytes, mimeType || 'image/jpeg', (jobId || 'card') + '.' + ext);
+  const folder = getImageFolder_();
+  const file = folder.createFile(blob);
+  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  const fileId = file.getId();
+  return {
+    originalContentUrl: 'https://lh3.googleusercontent.com/d/' + fileId + '=w1200',
+    previewImageUrl: 'https://lh3.googleusercontent.com/d/' + fileId + '=w480',
+  };
+}
 
 // In group chats, ONLY messages starting with explicit wake prefixes trigger the bot (prevents false triggers in family chat)
 const GROUP_WAKE_REGEX = /^(?:[@＠]?\s*(?:高鐵查票小幫手|高鐵小幫手|萬能小幫手|小幫手)|查高鐵|查高铁|高鐵|高铁|問\s+|问\s+|查\s+|muse\s+)/i;
@@ -51,15 +78,34 @@ function jsonResponse_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
 
-function lineReply_(token, replyToken, text) {
-  if (!token || !replyToken) return { ok: false, code: 0, body: 'missing token or replyToken' };
+function lineReplyMessages_(token, replyToken, messages) {
+  if (!token || !replyToken || !messages || !messages.length) return { ok: false, code: 0, body: 'missing token or replyToken' };
   const res = UrlFetchApp.fetch('https://api.line.me/v2/bot/message/reply', {
     method: 'post',
     contentType: 'application/json',
     headers: { Authorization: 'Bearer ' + token },
     payload: JSON.stringify({
       replyToken: replyToken,
-      messages: [{ type: 'text', text: text.slice(0, 4900) }],
+      messages: messages,
+    }),
+    muteHttpExceptions: true,
+  });
+  return { ok: res.getResponseCode() >= 200 && res.getResponseCode() < 300, code: res.getResponseCode(), body: res.getContentText() };
+}
+
+function lineReply_(token, replyToken, text) {
+  return lineReplyMessages_(token, replyToken, [{ type: 'text', text: String(text || '').slice(0, 4900) }]);
+}
+
+function linePushMessages_(token, targetId, messages) {
+  if (!token || !targetId || !messages || !messages.length) return { ok: false, error: 'missing token or targetId' };
+  const res = UrlFetchApp.fetch('https://api.line.me/v2/bot/message/push', {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { Authorization: 'Bearer ' + token },
+    payload: JSON.stringify({
+      to: targetId,
+      messages: messages,
     }),
     muteHttpExceptions: true,
   });
@@ -67,18 +113,7 @@ function lineReply_(token, replyToken, text) {
 }
 
 function linePush_(token, targetId, text) {
-  if (!token || !targetId) return { ok: false, error: 'missing token or targetId' };
-  const res = UrlFetchApp.fetch('https://api.line.me/v2/bot/message/push', {
-    method: 'post',
-    contentType: 'application/json',
-    headers: { Authorization: 'Bearer ' + token },
-    payload: JSON.stringify({
-      to: targetId,
-      messages: [{ type: 'text', text: text.slice(0, 4900) }],
-    }),
-    muteHttpExceptions: true,
-  });
-  return { ok: res.getResponseCode() >= 200 && res.getResponseCode() < 300, code: res.getResponseCode(), body: res.getContentText() };
+  return linePushMessages_(token, targetId, [{ type: 'text', text: String(text || '').slice(0, 4900) }]);
 }
 
 /**
@@ -192,14 +227,31 @@ function doPost(e) {
           sheet.getRange(i + 1, 6).setValue(outText);
           sheet.getRange(i + 1, 7).setValue(new Date().toISOString());
 
+          const messages = [];
+          if (body.imageBase64) {
+            try {
+              const imgUrls = saveImageToDriveUrl_(body.imageBase64, body.imageMimeType || 'image/jpeg', body.id);
+              messages.push({
+                type: 'image',
+                originalContentUrl: imgUrls.originalContentUrl,
+                previewImageUrl: imgUrls.previewImageUrl,
+              });
+            } catch (driveErr) {
+              messages.push({ type: 'text', text: '⚠️ 圖片已生成，但上傳 Google Drive 失敗：' + String(driveErr) });
+            }
+          }
+          if (outText) {
+            messages.push({ type: 'text', text: outText.slice(0, 4900) });
+          }
+
           // Reply-First (100% FREE & UNLIMITED even in large family groups!); fallback to Push only if replyToken expired
           let delivery = { mode: 'reply', ok: false, code: 0, body: '' };
           if (replyToken) {
-            const rRes = lineReply_(props.lineToken, replyToken, outText);
+            const rRes = lineReplyMessages_(props.lineToken, replyToken, messages);
             delivery = { mode: 'reply', ok: rRes.ok, code: rRes.code, body: rRes.body };
           }
           if (!delivery.ok) {
-            const pRes = linePush_(props.lineToken, targetId, outText);
+            const pRes = linePushMessages_(props.lineToken, targetId, messages);
             delivery = { mode: 'push', ok: pRes.ok, code: pRes.code, body: pRes.body };
           }
           return jsonResponse_({ ok: true, status: status, push: delivery });
