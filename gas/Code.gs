@@ -25,7 +25,7 @@ const MUSE_LOCK_TTL_SEC = 90;
 
 // In group chats, ONLY messages starting with explicit wake prefixes trigger the bot
 const GROUP_WAKE_REGEX = /^(?:[@＠]?\s*(?:高鐵查票小幫手|高鐵小幫手|萬能小幫手|小幫手)|查高鐵|查高铁|高鐵|高铁|照護|照护|照顧|照顾|失智|長照|长照|查筆記|查笔记|筆記本|笔记本|SOP|sop|工廠|工厂|手冊|手册|問\s+|问\s+|查\s+|muse\s+)/i;
-const IMAGE_INTENT_REGEX = /看圖|看图|這張圖|这张图|這張|这张|比價|比价/;
+const IMAGE_INTENT_REGEX = /^(?:看圖|看图|這張圖|这张图|這張|这张|比價|比价)/;
 
 function authorizeDrive() {
   const folder = getImageFolder_();
@@ -722,7 +722,7 @@ function doPost(e) {
     }
 
     // --- TIER 1: External Fast Resources (Direct GAS 1-2s FREE Reply, 24/7, no Muse lock!) ---
-    if (!isApprovalCmd && !IMAGE_INTENT_REGEX.test(text)) {
+    if (!isApprovalCmd && !IMAGE_INTENT_REGEX.test(cleanText)) {
       if (isTHSRQuery_(cleanText)) {
         try {
           const thsrReply = queryTHSRGas_(cleanText);
@@ -743,9 +743,9 @@ function doPost(e) {
       }
     }
 
-    // --- Optional Image Attachment for 看圖 / 比價 ---
+    // --- Optional Image Attachment for 看圖 / 比價 (only when command starts with 看圖/比價/這張圖) ---
     let imageMessageId = '';
-    if (IMAGE_INTENT_REGEX.test(text)) {
+    if (IMAGE_INTENT_REGEX.test(cleanText)) {
       imageMessageId = cache.get('LAST_IMG_' + targetId) || '';
       if (!imageMessageId) {
         lineReply_(
