@@ -283,16 +283,17 @@ function isImageGenIntent(text) {
 
 function buildMusePrompt(cleanQ, hasImage) {
   const q = cleanQ.replace(/\s+/g, ' ')
+  const isoNote = '本次為獨立單次查詢，請勿引用先前無關對話；'
   if (hasImage) {
     const extraHint = /比價|比价/.test(q)
       ? '請先辨識圖片中的商品名稱、品牌與容量規格，再搜尋台灣常見通路（如 Momo、PChome、蝦皮、好市多或官網）整理目前參考價格區間與購買建議。'
       : '請先看懂這張圖片內容，再依使用者意圖簡潔回答。'
-    return `請用繁體中文簡潔條列重點回答（適合手機 LINE 閱讀，控制在 500 字內，勿加冗長前言；請查完直接給最終答案，不要先回「正在查／稍後補上」等過渡訊息）。${extraHint}使用者需求：${q}`
+    return `請用繁體中文簡潔條列重點回答（適合手機 LINE 閱讀，控制在 500 字內，勿加冗長前言；${isoNote}請查完直接給最終答案，不要先回「正在查／稍後補上」等過渡訊息）。${extraHint}使用者需求：${q}`
   }
   if (isImageGenIntent(q)) {
-    return `請直接生成一張精美圖片並附上圖片回覆（不要只給文字描述，請實際生圖）：${q}`
+    return `${isoNote}請直接生成一張精美圖片並附上圖片回覆（不要只給文字描述，請實際生圖）：${q}`
   }
-  return `請用繁體中文簡潔條列重點回答（適合手機 LINE 閱讀，控制在 500 字內，勿加冗長前言；請查完直接給最終答案，若查無公開資料也請直接說明，不要先回「正在查／稍後補上」等過渡訊息）：${q}`
+  return `請用繁體中文簡潔條列重點回答（適合手機 LINE 閱讀，控制在 500 字內，勿加冗長前言；${isoNote}請查完直接給最終答案，若查無公開資料也請直接說明，不要先回「正在查／稍後補上」等過渡訊息）：${q}`
 }
 
 export async function askMuse(question, opts = {}) {
