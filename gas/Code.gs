@@ -17,7 +17,8 @@
 const SHEET_NAME = 'Queue';
 
 // In group chats, ONLY messages starting with these wake prefixes trigger the bot (prevents spam in family chat)
-const GROUP_WAKE_REGEX = /^(?:[@＠]?\s*(?:高鐵查票小幫手|高鐵小幫手|萬能小幫手|小幫手)|查高鐵|查高铁|高鐵|高铁|問\s+|问\s+|查\s+|muse\s+)/i;
+const GROUP_WAKE_REGEX = /^(?:[@＠]?\s*(?:高鐵查票小幫手|高鐵小幫手|萬能小幫手|小幫手)|查高鐵|查高铁|高鐵|高铁|看圖|看图|比價|比价|問\s+|问\s+|查\s+|muse\s+)/i;
+const IMAGE_INTENT_REGEX = /看圖|看图|這張圖|这张图|這張|这张|比價|比价/;
 
 function getProps_() {
   const p = PropertiesService.getScriptProperties();
@@ -40,7 +41,7 @@ function getQueueSheet_() {
   let sheet = ss.getSheetByName(SHEET_NAME);
   if (!sheet) {
     sheet = ss.insertSheet(SHEET_NAME);
-    sheet.appendRow(['id', 'created_at', 'target_id', 'query_text', 'status', 'result_text', 'updated_at', 'source_type', 'reply_token']);
+    sheet.appendRow(['id', 'created_at', 'target_id', 'query_text', 'status', 'result_text', 'updated_at', 'source_type', 'reply_token', 'image_message_id']);
     sheet.setFrozenRows(1);
   }
   return sheet;
@@ -94,7 +95,34 @@ function doGet(e) {
   }
 
   if (action === 'ping') {
-    return jsonResponse_({ ok: true, service: 'ai-factory-line-queue', version: '2.0', ts: new Date().toISOString() });
+    return jsonResponse_({ ok: true, service: 'ai-factory-line-queue', version: '4.0', ts: new Date().toISOString() });
+  }
+
+  // Secure image proxy: local poller fetches LINE image bytes via GAS so LINE token never leaves GAS
+  if (action === 'image') {
+    const messageId = (e && e.parameter && e.parameter.messageId) || '';
+    if (!messageId || !/^[A-Za-z0-9_-]+$/.test(messageId)) {
+      return jsonResponse_({ ok: false, error: 'invalid messageId' });
+    }
+    const res = UrlFetchApp.fetch('https://api-data.line.me/v2/bot/message/' + encodeURIComponent(messageId) + '/content', {
+      method: 'get',
+      headers: { Authorization: 'Bearer ' + props.lineToken },
+      muteHttpExceptions: true,
+    });
+    if (res.getResponseCode() < 200 || res.getResponseCode() >= 300) {
+      return jsonResponse_({ ok: false, error: 'line content http ' + res.getResponseCode() });
+    }
+    const blob = res.getBlob();
+    const bytes = blob.getBytes();
+    if (bytes.length > 8 * 1024 * 1024) {
+      return jsonResponse_({ ok: false, error: 'image too large (>8MB)' });
+    }
+    return jsonResponse_({
+      ok: true,
+      mimeType: blob.getContentType() || 'image/jpeg',
+      size: bytes.length,
+      base64: Utilities.base64Encode(bytes),
+    });
   }
 
   if (action === 'pull') {
@@ -116,6 +144,7 @@ function doGet(e) {
               targetId: rows[i][2],
               text: rows[i][3],
               sourceType: rows[i][7] || (String(rows[i][2]).startsWith('C') ? 'group' : 'user'),
+              imageMessageId: String(rows[i][9] || ''),
             },
           });
         }
@@ -189,17 +218,31 @@ function doPost(e) {
   }
 
   const sheet = getQueueSheet_();
+  const cache = CacheService.getScriptCache();
   for (const ev of events) {
-    if (ev.type !== 'message' || !ev.message || ev.message.type !== 'text') continue;
+    if (ev.type !== 'message' || !ev.message) continue;
     const source = ev.source || {};
     const sourceType = source.type || 'user';
     const userId = source.userId || '';
     const groupId = source.groupId || source.roomId || '';
     const targetId = groupId || userId;
-    const text = String(ev.message.text || '').trim();
     const replyToken = ev.replyToken || '';
-
     const isOwner = props.allowedUsers.length > 0 && props.allowedUsers.indexOf(userId) !== -1;
+
+    // --- Silent Image Memory (no reply, zero spam on morning greetings / life photos!) ---
+    if (ev.message.type === 'image') {
+      const authorized =
+        sourceType === 'group' || sourceType === 'room'
+          ? props.allowedGroups.indexOf(groupId) !== -1
+          : props.allowedUsers.length === 0 || isOwner;
+      if (authorized && targetId && ev.message.id) {
+        cache.put('LAST_IMG_' + targetId, String(ev.message.id), 600); // Remember latest photo for 10 min
+      }
+      continue;
+    }
+
+    if (ev.message.type !== 'text') continue;
+    const text = String(ev.message.text || '').trim();
 
     // --- Group / Room chat handling ---
     if (sourceType === 'group' || sourceType === 'room') {
@@ -214,7 +257,7 @@ function doPost(e) {
         lineReply_(
           props.lineToken,
           replyToken,
-          '✅ 已將本群組加入家庭白名單！\n\n現在大家在群組裡只要開頭打：\n• 「高鐵 12/28 早上10點 台中到台北」\n• 「問 左營高鐵站附近推薦餐廳」\n• 「小幫手 幫我排台南一日遊」\n就會自動幫大家查囉（平常聊天不會干擾）！'
+          '✅ 已將本群組加入家庭白名單！\n\n現在大家在群組裡只要開頭打：\n• 「高鐵 12/28 早上10點 台中到台北」\n• 「問 左營高鐵站附近推薦餐廳」\n• 傳一張商品照再打「小幫手 看圖 比價」\n就會自動幫大家查囉（平常聊天與早安圖不會干擾）！'
         );
         continue;
       }
@@ -236,10 +279,24 @@ function doPost(e) {
       }
     }
 
+    // Attach latest remembered image (within 10 min) if the message expresses image intent (看圖 / 比價)
+    let imageMessageId = '';
+    if (IMAGE_INTENT_REGEX.test(text)) {
+      imageMessageId = cache.get('LAST_IMG_' + targetId) || '';
+      if (!imageMessageId) {
+        lineReply_(
+          props.lineToken,
+          replyToken,
+          '📷 請先傳一張商品、菜單或照片，再於 10 分鐘內回覆「小幫手 看圖 比價」（或「小幫手 看圖 查評價／翻譯」）！'
+        );
+        continue;
+      }
+    }
+
     const jobId = 'job_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
     const now = new Date().toISOString();
-    // Save replyToken in column I so local poller can answer via FREE unlimited Reply (0 Push quota!)
-    sheet.appendRow([jobId, now, targetId, text, 'PENDING', '', now, sourceType, replyToken]);
+    // Save replyToken in col I (0-Push free unlimited Reply) & optional imageMessageId in col J
+    sheet.appendRow([jobId, now, targetId, text, 'PENDING', '', now, sourceType, replyToken, imageMessageId]);
   }
 
   return jsonResponse_({ ok: true });

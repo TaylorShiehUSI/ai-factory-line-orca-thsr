@@ -60,6 +60,15 @@ async function pullJob() {
   return data.job || null
 }
 
+async function fetchJobImage(messageId) {
+  const url = `${GAS_URL}?action=image&secret=${encodeURIComponent(POLL_SECRET)}&messageId=${encodeURIComponent(messageId)}`
+  const res = await fetch(url, { redirect: 'follow' })
+  if (!res.ok) throw new Error(`GAS image HTTP ${res.status}`)
+  const data = await res.json()
+  if (!data.ok || !data.base64) throw new Error(`下載圖片失敗：${data.error || 'unknown'}`)
+  return { base64: data.base64, mimeType: data.mimeType || 'image/jpeg' }
+}
+
 async function completeJob(id, ok, resultText) {
   const res = await fetch(GAS_URL, {
     method: 'POST',
@@ -93,6 +102,12 @@ async function handleJob(job) {
       console.log(`   ↳ [遠端審批] 執行 Muse Deny...`)
       const res = await resolvePendingApproval('deny')
       reply = res.message
+    } else if (job.imageMessageId && ENABLE_MUSE_ROUTE) {
+      const museQuestion = cleanText.replace(/^(?:看圖|看图|muse|問|问|查)\s*/i, '').trim() || cleanText
+      console.log(`   ↳ [路由 B+｜看圖意圖] 從 GAS 下載圖片 (${job.imageMessageId}) 並送入隔離無頭 Muse...`)
+      const image = await fetchJobImage(job.imageMessageId)
+      const museReply = await askMuse(museQuestion, { image })
+      reply = formatMuseLineMessage(cleanText, museReply, true)
     } else if (isTHSRQuery(cleanText)) {
       console.log(`   ↳ [路由 A｜高鐵快車道] 查詢高鐵官方時刻表...`)
       const query = parseQueryText(cleanText)

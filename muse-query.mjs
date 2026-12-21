@@ -208,6 +208,44 @@ export async function resolvePendingApproval(decision) {
   }
 }
 
+async function attachImageInMemory(image) {
+  if (!cachedHeadless || !image?.base64) return
+  const mimeType = image.mimeType || 'image/jpeg'
+  const ext = mimeType.includes('png') ? 'png' : mimeType.includes('webp') ? 'webp' : 'jpg'
+  const fileName = image.fileName || `line-photo.${ext}`
+  const r = await cachedHeadless.evaluate(
+    `(async () => {
+      const input = document.querySelector('input[type="file"]');
+      if (!input) return { ok: false, error: '找不到 Muse 圖片上傳欄位' };
+      const bin = atob(${JSON.stringify(image.base64)});
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const file = new File([bytes], ${JSON.stringify(fileName)}, { type: ${JSON.stringify(mimeType)} });
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      input.files = dt.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise(res => setTimeout(res, 2000));
+      return { ok: true };
+    })()`,
+    15000
+  )
+  if (!r?.value?.ok) {
+    throw new Error(r?.value?.error || '圖片附加至 Muse 失敗')
+  }
+}
+
+function buildMusePrompt(cleanQ, hasImage) {
+  const q = cleanQ.replace(/\s+/g, ' ')
+  if (hasImage) {
+    const extraHint = /比價|比价/.test(q)
+      ? '請先辨識圖片中的商品名稱、品牌與容量規格，再搜尋台灣常見通路（如 Momo、PChome、蝦皮、好市多或官網）整理目前參考價格區間與購買建議。'
+      : '請先看懂這張圖片內容，再依使用者意圖簡潔回答。'
+    return `請用繁體中文簡潔條列重點回答（適合手機 LINE 閱讀，控制在 500 字內，勿加冗長前言；請查完直接給最終答案，不要先回「正在查／稍後補上」等過渡訊息）。${extraHint}使用者需求：${q}`
+  }
+  return `請用繁體中文簡潔條列重點回答（適合手機 LINE 閱讀，控制在 500 字內，勿加冗長前言；請查完直接給最終答案，若查無公開資料也請直接說明，不要先回「正在查／稍後補上」等過渡訊息）：${q}`
+}
+
 export async function askMuse(question, opts = {}) {
   const cleanQ = String(question || '').trim()
   if (!cleanQ) throw new Error('請輸入想查詢的問題')
@@ -236,8 +274,12 @@ export async function askMuse(question, opts = {}) {
       if (primary) sessionId = primary.sessionId
     }
 
+    if (opts.image?.base64) {
+      await attachImageInMemory(opts.image)
+    }
+
     // Keep prompt single-line so web composer never splits on newline before submit
-    const prompt = `請用繁體中文簡潔條列重點回答（適合手機 LINE 閱讀，控制在 500 字內，勿加冗長前言；請查完直接給最終答案，若查無公開資料也請直接說明，不要先回「正在查／稍後補上」等過渡訊息）：${cleanQ.replace(/\s+/g, ' ')}`
+    const prompt = buildMusePrompt(cleanQ, Boolean(opts.image?.base64))
 
     const res = await bridge.sendMessage({
       sessionId,
@@ -276,11 +318,11 @@ export async function askMuse(question, opts = {}) {
   return reply
 }
 
-export function formatMuseLineMessage(question, reply) {
+export function formatMuseLineMessage(question, reply, hasImage = false) {
   const trimmedReply = reply.length > 3800 ? `${reply.slice(0, 3800)}…\n（內容過長已截斷）` : reply
   return [
-    `🤖 萬能小幫手（Muse）`,
-    `💬 問題：${question.slice(0, 80)}${question.length > 80 ? '…' : ''}`,
+    hasImage ? `📷 萬能小幫手（看圖＋Muse）` : `🤖 萬能小幫手（Muse）`,
+    `💬 需求：${question.slice(0, 80)}${question.length > 80 ? '…' : ''}`,
     `──────────────`,
     trimmedReply,
   ].join('\n')
