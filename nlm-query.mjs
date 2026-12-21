@@ -220,6 +220,50 @@ class LocalNlmSession {
 
 const session = new LocalNlmSession()
 
+async function resetChatHistory() {
+  // Stateless guard: automatically clear NotebookLM chat history before each query
+  // so multiple groups/users NEVER contaminate each other's context (sources remain 100% intact).
+  const res = await session.evalJs(
+    `(async () => {
+      const before = document.querySelectorAll('.chat-message-pair').length;
+      if (before === 0) return { ok: true, cleared: false, before: 0, after: 0 };
+
+      const btns = [...document.querySelectorAll('button')].filter(b => b.offsetParent !== null);
+      const more = btns.find(b => /筆記本設定|Notebook settings|對話選項|Chat options|more_vert/i.test((b.getAttribute('aria-label') || '') + ' ' + (b.innerText || '')));
+      if (!more) return { ok: false, reason: 'more button not found' };
+      more.click();
+      await new Promise(r => setTimeout(r, 450));
+
+      const items = [...document.querySelectorAll('[role="menuitem"], .mat-mdc-menu-item, button')].filter(el => el.offsetParent !== null);
+      const delItem = items.find(el => /刪除對話記[錄錄]|Delete chat history/i.test(el.innerText || el.getAttribute('aria-label') || ''));
+      if (!delItem) {
+        document.body.click();
+        return { ok: false, reason: 'delete history menuitem not found' };
+      }
+      delItem.click();
+      await new Promise(r => setTimeout(r, 500));
+
+      // Click confirmation button if a modal dialog appears
+      const confirmBtn = [...document.querySelectorAll('mat-dialog-container button, [role="dialog"] button, button')]
+        .filter(b => b.offsetParent !== null)
+        .find(b => /^(?:刪除|確定刪除|Delete|Confirm)$/i.test((b.innerText || '').trim()));
+      if (confirmBtn) {
+        confirmBtn.click();
+        // Wait up to 5s until DOM actually clears all .chat-message-pair nodes to 0
+        for (let k = 0; k < 20; k++) {
+          await new Promise(r => setTimeout(r, 250));
+          if (document.querySelectorAll('.chat-message-pair').length === 0) break;
+        }
+      }
+
+      const after = document.querySelectorAll('.chat-message-pair').length;
+      return { ok: true, cleared: true, before, after };
+    })()`,
+    10000
+  )
+  return res
+}
+
 export async function askNotebookLM(question, opts = {}) {
   loadEnvIfNeeded()
   const notebookId = String(opts.notebookId || process.env.NLM_CARE_NOTEBOOK_ID || '').trim()
@@ -234,11 +278,12 @@ export async function askNotebookLM(question, opts = {}) {
 
   await session.ensureConnected(notebookId)
 
-  const prompt = `請嚴格根據本筆記本來源，用繁體中文簡潔條列重點回答（適合手機 LINE 閱讀，控制在 450 字內）：${cleanQ}`
-
-  // Wait briefly for existing chat history to settle before snapshotting pair count
-  await new Promise((r) => setTimeout(r, 1500))
+  // Wait briefly for existing chat history to mount, then programmatically reset to 0 pairs (Stateless!)
+  await new Promise((r) => setTimeout(r, 1200))
+  await resetChatHistory()
   const beforePairs = await session.evalJs(`document.querySelectorAll('.chat-message-pair').length`, 5000)
+
+  const prompt = `請嚴格根據本筆記本來源，用繁體中文簡潔條列重點回答（適合手機 LINE 閱讀，控制在 450 字內）：${cleanQ}`
 
   // Focus textarea, clear any leftover value, and type via real CDP Input.insertText (Angular-compatible!)
   await session.evalJs(`(() => {
