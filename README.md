@@ -47,7 +47,9 @@ Google Apps Script (gas/Code.gs) ──► Google Sheet 私有佇列 (PENDING)
 
 - `thsr-query.mjs`：**路由 A（高鐵快車道）**— 自然語言時間／站名解析（支援國字數字、簡繁體與 `O/0` 手誤自動糾錯）＋ 高鐵公開時刻表查詢 ＋ 直達／早鳥排序。
 - `muse-query.mjs`：**路由 B（Muse 萬用研究車道）**— 強制鎖定 `enginePref: 'headless'` 呼叫隔離無頭版 `muse-bridge.mjs`（絕不碰日常 Chrome）。
-- `poller.mjs`：本機雙路分流 Pull Worker（Node.js 20+ 原生 `fetch`，零第三方 npm 套件）。
+- `twse-query.mjs`：**路由 C（台股官方行情快車道）**— 證交所 MIS 即時行情 ＋ 近 2,915 交易日精準實算均線（0 Token）。
+- `nlm-query.mjs`：**路由 D（本機隔離 NotebookLM 知識庫）**— 純 Node.js 透過本機 `127.0.0.1` CDP 直連隔離 Chrome Profile（不經第三方雲端、零額外套件），支援長照／失智照護手冊與工廠 SOP 嚴格依來源問答（附醫療／1966 斷路器）。
+- `poller.mjs`：本機多路分流 Pull Worker（Node.js 20+ 原生 `fetch`，零第三方 npm 套件）。
 - `gas/Code.gs`：Google Apps Script 私有佇列、私聊／家庭群組白名單與點名觸發橋接腳本。
 - `.env.example`：本機環境變數範本。
 - `start-thsr-poller.cmd`：Windows 一鍵啟動腳本。
