@@ -146,6 +146,7 @@ const THSR_STATIONS_ = [
 function isTHSRQuery_(text) {
   const raw = String(text || '').trim();
   if (!raw) return false;
+  if (/台鐵|臺鐵|台铁|火車|火车|自強|區間|莒光|普悠瑪|太魯閣|客運|公車|捷運|飛機|航班/.test(raw) && !/高鐵|高铁/.test(raw)) return false;
   if (/^(?:muse|問|问)\s+/i.test(raw) && !/高鐵|高铁/.test(raw)) return false;
   if (/^(?:查高鐵|查高铁|高鐵|高铁)/.test(raw)) return true;
   let count = 0;
