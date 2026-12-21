@@ -324,6 +324,17 @@ export async function askMuse(question, opts = {}) {
       if (primary) sessionId = primary.sessionId
     }
 
+    let beforeReplyText = lastReplyText
+    if (isPrimary && sessionId) {
+      try {
+        const h = await bridge.readHistory({ sessionId, isPrimary: true, forceLive: true, limit: 5 })
+        const lastAst = [...(h?.messages || [])].reverse().find((m) => m.role === 'assistant')
+        if (lastAst?.content) beforeReplyText = String(lastAst.content).trim()
+      } catch {
+        // fallback to in-memory lastReplyText
+      }
+    }
+
     if (opts.image?.base64) {
       await attachImageInMemory(opts.image)
     }
@@ -352,23 +363,25 @@ export async function askMuse(question, opts = {}) {
     return {
       text: String(res.reply || (generatedImage ? '🎨 圖片已生成完成！' : '')).trim(),
       generatedImage,
+      beforeReplyText,
     }
   }
 
   let out = await sendOnce()
 
   // Stale-reply guard: check if this query itself triggered a web-access approval prompt,
-  // or if Muse returned the exact previous answer (stale WebSocket / unsent message).
+  // or if Muse returned the exact previous answer (works even on the first query after poller restart!).
   const afterApproval = await checkPendingApproval()
   if (afterApproval) {
     throw new Error(
       `⏸️ Muse 需要您核准存取「${afterApproval}」才能繼續。請回覆「小幫手 允許」或「小幫手 拒絕」即可遠端解鎖！`
     )
   }
-  if (!out.generatedImage && lastReplyText && out.text === lastReplyText) {
+  const prevRef = out.beforeReplyText || lastReplyText
+  if (!out.generatedImage && prevRef && out.text === prevRef) {
     await reloadIfStale(true)
     out = await sendOnce()
-    if (!out.generatedImage && out.text === lastReplyText) {
+    if (!out.generatedImage && prevRef && out.text === prevRef) {
       throw new Error('Muse 頁面連線剛逾時重整，未能取得新回覆，請再傳一次問題即可')
     }
   }
