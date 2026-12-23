@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+group-sessions.json
 
 # Windows shortcuts & logs (may contain local paths / machine metadata)
 *.lnk

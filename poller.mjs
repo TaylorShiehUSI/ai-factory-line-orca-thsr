@@ -40,6 +40,43 @@ const GAS_URL = (process.env.GAS_WEBAPP_URL || '').trim()
 const POLL_SECRET = (process.env.POLL_SECRET || '').trim()
 const POLL_INTERVAL_MS = Math.max(1500, Number(process.env.POLL_INTERVAL_MS || 2000))
 const ENABLE_MUSE_ROUTE = String(process.env.ENABLE_MUSE_ROUTE ?? 'true').toLowerCase() !== 'false'
+const GROUP_SESSIONS_PATH = join(__dirname, 'group-sessions.json')
+
+function loadGroupSessionsConfig() {
+  if (!existsSync(GROUP_SESSIONS_PATH)) return null
+  try {
+    return JSON.parse(readFileSync(GROUP_SESSIONS_PATH, 'utf8'))
+  } catch (err) {
+    console.warn(`⚠️ 無法解析 group-sessions.json：${err.message}`)
+    return null
+  }
+}
+
+/**
+ * Multi-tenant hard isolation (v8):
+ * Route each LINE groupId/roomId strictly to its own dedicated Muse Side Chat sessionId.
+ * Unmapped groups are blocked from Muse to guarantee zero cross-group context leakage.
+ */
+function resolveMuseSessionForJob(job) {
+  const cfg = loadGroupSessionsConfig()
+  if (!cfg || !cfg.sessions) return { sessionId: null, isPrimary: true, label: 'Main' }
+  const targetId = String(job.targetId || '').trim()
+  const entry = targetId ? cfg.sessions[targetId] : null
+  if (entry && entry.sessionId) {
+    return {
+      sessionId: String(entry.sessionId),
+      isPrimary: Boolean(entry.isPrimary),
+      label: entry.label || targetId.slice(0, 8),
+    }
+  }
+  const isGroupLike = job.sourceType === 'group' || job.sourceType === 'room'
+  if (cfg.strictGroupIsolation !== false && isGroupLike) {
+    throw new Error(
+      '🔒 為防止跨群組對話串台，本群組尚未配對專屬 Muse 獨立對話室（高鐵、台股與無狀態照護手冊仍可正常使用）。'
+    )
+  }
+  return { sessionId: null, isPrimary: true, label: 'Main' }
+}
 
 if (!GAS_URL || !POLL_SECRET) {
   console.error('❌ 請先建立 .env，並填入 GAS_WEBAPP_URL 與 POLL_SECRET（可參考 .env.example）')
@@ -103,18 +140,21 @@ async function handleJob(job) {
     let reply = ''
     let generatedImage = null
     if (/^(?:允許|允许|allow)$/i.test(cleanText)) {
-      console.log(`   ↳ [遠端審批] 執行 Muse Allow...`)
-      const res = await resolvePendingApproval('allow')
+      const museSess = resolveMuseSessionForJob(job)
+      console.log(`   ↳ [遠端審批] 執行 Muse Allow (${museSess.label})...`)
+      const res = await resolvePendingApproval('allow', museSess)
       reply = res.message
     } else if (/^(?:拒絕|拒绝|deny)$/i.test(cleanText)) {
-      console.log(`   ↳ [遠端審批] 執行 Muse Deny...`)
-      const res = await resolvePendingApproval('deny')
+      const museSess = resolveMuseSessionForJob(job)
+      console.log(`   ↳ [遠端審批] 執行 Muse Deny (${museSess.label})...`)
+      const res = await resolvePendingApproval('deny', museSess)
       reply = res.message
     } else if (job.imageMessageId && ENABLE_MUSE_ROUTE) {
+      const museSess = resolveMuseSessionForJob(job)
       const museQuestion = cleanText.replace(/^(?:看圖|看图|muse|問|问|查)\s*/i, '').trim() || cleanText
-      console.log(`   ↳ [路由 B+｜看圖意圖] 從 GAS 下載圖片 (${job.imageMessageId}) 並送入隔離無頭 Muse...`)
+      console.log(`   ↳ [路由 B+｜看圖意圖｜${museSess.label}] 從 GAS 下載圖片 (${job.imageMessageId}) 並送入專屬 Muse Side Chat...`)
       const image = await fetchJobImage(job.imageMessageId)
-      const museReply = await askMuse(museQuestion, { image })
+      const museReply = await askMuse(museQuestion, { image, sessionId: museSess.sessionId, isPrimary: museSess.isPrimary })
       reply = formatMuseLineMessage(cleanText, museReply, true)
     } else if (isTHSRQuery(cleanText)) {
       console.log(`   ↳ [路由 A｜高鐵快車道] 查詢高鐵官方時刻表...`)
@@ -129,9 +169,14 @@ async function handleJob(job) {
       const nlmRes = await askNotebookLM(cleanText)
       reply = formatNlmLineMessage(nlmRes)
     } else if (ENABLE_MUSE_ROUTE) {
+      const museSess = resolveMuseSessionForJob(job)
       const museQuestion = cleanText.replace(/^(?:muse|問|问|查)\s+/i, '').trim() || cleanText
-      console.log(`   ↳ [路由 B｜Muse 萬用研究車道] 透過隔離無頭 Muse 查詢中...`)
-      const out = await askMuse(museQuestion, { returnObject: true })
+      console.log(`   ↳ [路由 B｜Muse 專屬車道｜${museSess.label}] 透過獨立 Side Chat (${(museSess.sessionId || 'Main').slice(0, 8)}) 查詢中...`)
+      const out = await askMuse(museQuestion, {
+        returnObject: true,
+        sessionId: museSess.sessionId,
+        isPrimary: museSess.isPrimary,
+      })
       generatedImage = out.generatedImage || null
       reply = generatedImage
         ? `🎨 萬能小幫手（Muse 生圖）\n💬 需求：${museQuestion.slice(0, 80)}\n${out.text}`
@@ -157,9 +202,11 @@ async function handleJob(job) {
   }
 }
 
-console.log(`🤖 AI Factory 萬能小幫手本機 Pull Worker 已啟動`)
+const initSessionsCfg = loadGroupSessionsConfig()
+const mappedCount = initSessionsCfg?.sessions ? Object.keys(initSessionsCfg.sessions).length : 0
+console.log(`🤖 AI Factory 萬能小幫手本機 Pull Worker 已啟動 (v8 多群組 Side Chat 硬隔離)`)
 console.log(`   • 路由 A：高鐵快車道（官方時刻表，0 Token）`)
-console.log(`   • 路由 B：Muse 萬用研究車道（隔離無頭 Chrome：${ENABLE_MUSE_ROUTE ? '啟用' : '停用'}）`)
+console.log(`   • 路由 B：Muse 萬用研究車道（隔離無頭 Chrome：${ENABLE_MUSE_ROUTE ? '啟用' : '停用'}｜專屬 Side Chat 綁定：${mappedCount} 組｜嚴格隔離：${initSessionsCfg?.strictGroupIsolation !== false ? 'ON' : 'OFF'}）`)
 console.log(`   • 路由 C：台股官方行情快車道（TWSE MIS ＋ 精準均線實算，0 Token）`)
 console.log(`   • 路由 D：本機隔離 NotebookLM 知識庫（${process.env.NLM_CARE_NOTEBOOK_ID ? '已啟用' : '未設定 ID'}）`)
 console.log(`   • 輪詢間隔：每 ${POLL_INTERVAL_MS / 1000} 秒｜按 Ctrl+C 停止\n`)

@@ -1,0 +1,21 @@
+{
+  "strictGroupIsolation": true,
+  "note": "Copy this file to group-sessions.json (gitignored) and map each LINE groupId / roomId / userId to its dedicated Muse Side Chat sessionId.",
+  "sessions": {
+    "U_YOUR_OWNER_USER_ID": {
+      "label": "Owner-1on1",
+      "sessionId": "YOUR_MAIN_CHAT_SESSION_UUID",
+      "isPrimary": true
+    },
+    "C_YOUR_FAMILY_GROUP_ID": {
+      "label": "Family-Group",
+      "sessionId": "YOUR_SIDE_CHAT_1_UUID",
+      "isPrimary": false
+    },
+    "C_YOUR_FRIENDS_GROUP_ID": {
+      "label": "Friends-Group",
+      "sessionId": "YOUR_SIDE_CHAT_2_UUID",
+      "isPrimary": false
+    }
+  }
+}

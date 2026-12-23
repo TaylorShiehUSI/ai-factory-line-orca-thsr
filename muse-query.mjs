@@ -14,7 +14,7 @@ import { pathToFileURL } from 'node:url'
 let cachedBridge = null
 let cachedHeadless = null
 let lastMuseActivityAt = 0
-let lastReplyText = ''
+const lastReplyBySession = new Map()
 const STALE_RELOAD_MS = 3 * 60 * 1000 // Reload muse.ai if idle > 3 min to prevent stale WebSocket
 
 function resolveMuseBridgePath() {
@@ -97,7 +97,7 @@ async function checkPendingApproval() {
   }
 }
 
-export async function resolvePendingApproval(decision) {
+export async function resolvePendingApproval(decision, opts = {}) {
   const wantAllow = decision === 'allow'
   const bridge = await getMuseBridge()
   const pendingDomain = await checkPendingApproval()
@@ -107,13 +107,29 @@ export async function resolvePendingApproval(decision) {
 
   // Record current latest assistant message before clicking Allow so we can detect the new reply
   let beforeLastId = ''
-  let primarySessionId = null
+  let targetSessionId = opts.sessionId ? String(opts.sessionId) : null
+  let targetIsPrimary = opts.sessionId ? Boolean(opts.isPrimary) : true
   try {
-    const list = await bridge.listSessions({ forceLive: true })
-    const primary = list?.sessions?.find((s) => s.isPrimary)
-    primarySessionId = primary?.sessionId || null
-    if (primarySessionId) {
-      const h = await bridge.readHistory({ sessionId: primarySessionId, isPrimary: true, forceLive: true, limit: 10 })
+    if (!targetSessionId) {
+      const curPath = (await cachedHeadless?.evaluate('location.pathname', 4000))?.value || ''
+      const m = String(curPath).match(/^\/thread\/([^/]+)/)
+      if (m) {
+        targetSessionId = m[1]
+        targetIsPrimary = false
+      } else {
+        const list = await bridge.listSessions({ forceLive: true })
+        const primary = list?.sessions?.find((s) => s.isPrimary)
+        targetSessionId = primary?.sessionId || null
+        targetIsPrimary = true
+      }
+    }
+    if (targetSessionId) {
+      const h = await bridge.readHistory({
+        sessionId: targetSessionId,
+        isPrimary: targetIsPrimary,
+        forceLive: true,
+        limit: 10,
+      })
       const lastAst = [...(h?.messages || [])].reverse().find((m) => m.role === 'assistant')
       beforeLastId = lastAst?.id || ''
     }
@@ -156,7 +172,7 @@ export async function resolvePendingApproval(decision) {
   const deadline = Date.now() + 45000
   let stableCount = 0
   let prevText = ''
-  while (Date.now() < deadline && primarySessionId) {
+  while (Date.now() < deadline && targetSessionId) {
     await new Promise((res) => setTimeout(res, 3000))
     const stillNeedsApproval = await checkPendingApproval()
     if (stillNeedsApproval) {
@@ -168,7 +184,12 @@ export async function resolvePendingApproval(decision) {
       }
     }
     try {
-      const h = await bridge.readHistory({ sessionId: primarySessionId, isPrimary: true, forceLive: true, limit: 10 })
+      const h = await bridge.readHistory({
+        sessionId: targetSessionId,
+        isPrimary: targetIsPrimary,
+        forceLive: true,
+        limit: 10,
+      })
       const lastAst = [...(h?.messages || [])].reverse().find((m) => m.role === 'assistant')
       const content = String(lastAst?.content || '').trim()
       if (lastAst && lastAst.id !== beforeLastId && content) {
@@ -189,7 +210,7 @@ export async function resolvePendingApproval(decision) {
   }
 
   if (newReply) {
-    lastReplyText = newReply
+    if (targetSessionId) lastReplyBySession.set(targetSessionId, newReply)
     lastMuseActivityAt = Date.now()
     const trimmed = newReply.length > 3600 ? `${newReply.slice(0, 3600)}…` : newReply
     return {
@@ -317,25 +338,45 @@ export async function askMuse(question, opts = {}) {
 
     const newChat = Boolean(opts.newChat)
     let sessionId = opts.sessionId ? String(opts.sessionId) : null
-    const isPrimary = !newChat && !sessionId
-    if (isPrimary) {
+    const isPrimary = !newChat && (opts.isPrimary !== undefined ? Boolean(opts.isPrimary) : !sessionId)
+    if (isPrimary && !sessionId) {
       const list = await bridge.listSessions({ forceLive: true })
       const primary = list?.sessions?.find((s) => s.isPrimary)
       if (primary) sessionId = primary.sessionId
     }
 
-    let beforeReplyText = lastReplyText
-    if (isPrimary && sessionId) {
+    const sessionKey = sessionId || '__primary__'
+    let beforeReplyText = lastReplyBySession.get(sessionKey) || ''
+    if (!newChat && sessionId) {
       try {
-        const h = await bridge.readHistory({ sessionId, isPrimary: true, forceLive: true, limit: 5 })
+        const h = await bridge.readHistory({ sessionId, isPrimary, forceLive: true, limit: 5 })
         const lastAst = [...(h?.messages || [])].reverse().find((m) => m.role === 'assistant')
         if (lastAst?.content) beforeReplyText = String(lastAst.content).trim()
       } catch {
-        // fallback to in-memory lastReplyText
+        // fallback to in-memory lastReplyBySession
       }
     }
 
+    // If attaching an image to a specific Side Chat, navigate to that Side Chat BEFORE injecting the file input
     if (opts.image?.base64) {
+      const desiredPath = isPrimary ? '/' : sessionId ? `/thread/${sessionId}` : '/'
+      await cachedHeadless?.evaluate(
+        `(async () => {
+          if (location.pathname === ${JSON.stringify(desiredPath)}) return true;
+          const router = window.next && window.next.router;
+          if (router && typeof router.push === 'function') {
+            router.push(${JSON.stringify(desiredPath)});
+            for (let i = 0; i < 40 && location.pathname !== ${JSON.stringify(desiredPath)}; i++) {
+              await new Promise(r => setTimeout(r, 100));
+            }
+          } else {
+            location.assign('https://muse.ai' + ${JSON.stringify(desiredPath)});
+            await new Promise(r => setTimeout(r, 2500));
+          }
+          return true;
+        })()`,
+        10000
+      )
       await attachImageInMemory(opts.image)
     }
 
@@ -364,6 +405,7 @@ export async function askMuse(question, opts = {}) {
       text: String(res.reply || (generatedImage ? '🎨 圖片已生成完成！' : '')).trim(),
       generatedImage,
       beforeReplyText,
+      sessionKey,
     }
   }
 
@@ -377,7 +419,7 @@ export async function askMuse(question, opts = {}) {
       `⏸️ Muse 需要您核准存取「${afterApproval}」才能繼續。請回覆「小幫手 允許」或「小幫手 拒絕」即可遠端解鎖！`
     )
   }
-  const prevRef = out.beforeReplyText || lastReplyText
+  const prevRef = out.beforeReplyText || lastReplyBySession.get(out.sessionKey) || ''
   if (!out.generatedImage && prevRef && out.text === prevRef) {
     await reloadIfStale(true)
     out = await sendOnce()
@@ -387,7 +429,7 @@ export async function askMuse(question, opts = {}) {
   }
 
   lastMuseActivityAt = Date.now()
-  lastReplyText = out.text
+  lastReplyBySession.set(out.sessionKey, out.text)
   return opts.returnObject ? out : out.text
 }
 
