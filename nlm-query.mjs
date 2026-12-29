@@ -302,27 +302,55 @@ export async function askNotebookLM(question, opts = {}) {
 
   const prompt = `請嚴格根據本筆記本來源，用繁體中文簡潔條列重點回答（適合手機 LINE 閱讀，控制在 450 字內）：${cleanQ}`
 
-  // Focus textarea, clear any leftover value, and type via real CDP Input.insertText (Angular-compatible!)
-  await session.evalJs(`(() => {
-    const ta = document.querySelector('textarea.query-box-input');
-    if (ta) { ta.focus(); ta.select(); }
-    return Boolean(ta);
-  })()`, 5000)
-  await session.cdp('Input.insertText', { text: prompt })
-  await new Promise((r) => setTimeout(r, 500))
+  const fillAndSubmit = async () => {
+    await session.cdp('Page.bringToFront').catch(() => {})
+    // Focus & click textarea, clear any leftover value, and type via real CDP Input.insertText (Angular-compatible!)
+    await session.evalJs(`(() => {
+      const ta = document.querySelector('textarea.query-box-input');
+      if (ta) { ta.click(); ta.focus(); ta.select(); }
+      return Boolean(ta);
+    })()`, 5000)
+    await session.cdp('Input.insertText', { text: prompt })
+    await new Promise((r) => setTimeout(r, 500))
 
-  const submitRes = await session.evalJs(
-    `(() => {
-      const btn = [...document.querySelectorAll('button')].find(b => {
-        const lbl = (b.getAttribute('aria-label') || b.innerText || '').trim();
-        return /^(提交|Submit|Send)$/i.test(lbl) && !b.disabled;
-      });
-      if (!btn) return { ok: false, error: '送出按鈕未啟用' };
-      btn.click();
-      return { ok: true };
-    })()`,
-    8000
-  )
+    // Fallback if Input.insertText didn't populate Angular textarea (e.g. unfocused background tab)
+    await session.evalJs(`(() => {
+      const ta = document.querySelector('textarea.query-box-input');
+      if (!ta || (ta.value || '').trim().length > 0) return true;
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+      if (setter) setter.call(ta, ${JSON.stringify(prompt)});
+      else ta.value = ${JSON.stringify(prompt)};
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      ta.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()`, 5000)
+    await new Promise((r) => setTimeout(r, 400))
+
+    return session.evalJs(
+      `(() => {
+        const btn =
+          document.querySelector('button.submit-button:not([disabled])') ||
+          document.querySelector('button[type="submit"]:not([disabled])') ||
+          [...document.querySelectorAll('button')].find(b => {
+            const lbl = (b.getAttribute('aria-label') || b.innerText || '').trim();
+            return /^(提交|Submit|Send|傳送|送出)$/i.test(lbl) && !b.disabled;
+          });
+        if (!btn) return { ok: false, error: '送出按鈕未啟用' };
+        btn.click();
+        return { ok: true };
+      })()`,
+      8000
+    )
+  }
+
+  let submitRes = await fillAndSubmit()
+  if (!submitRes?.ok) {
+    // Stale NLM tab (e.g. sitting open for days): reload page once and retry cleanly
+    await session.evalJs('location.reload(); true', 5000).catch(() => {})
+    await new Promise((r) => setTimeout(r, 5000))
+    await resetChatHistory().catch(() => {})
+    submitRes = await fillAndSubmit()
+  }
 
   if (!submitRes?.ok) {
     throw new Error(submitRes?.error || '送出 NotebookLM 問題失敗')
@@ -347,14 +375,20 @@ export async function askNotebookLM(question, opts = {}) {
         // Strip the echoed prompt line at the top of .chat-message-pair
         const promptText = ${JSON.stringify(prompt)};
         if (raw.startsWith(promptText)) raw = raw.slice(promptText.length).trim();
-        // Strip thinking / UI footer artifacts
-        const isThinking = hasStop || /^(?:正在搜尋來源|思考中|正在產生|Searching|Thinking)/i.test(raw);
+        // Strip thinking / UI footer artifacts (including NotebookLM's English "Reviewing ... expand_more" banner)
+        const onlyThinkingBanner = /^[^\\n]{1,180}(?:\\.{3}|…)\\s*expand_more\\s*$/i.test(raw) || /expand_more\\s*$/i.test(raw);
         const cleaned = raw
-          .replace(/^正在搜尋來源\\.{0,3}\\s*(?:expand_more)?\\s*/i, '')
-          .replace(/^Thoughts\\s*expand_more\\s*/i, '')
+          .replace(/^[^\\n]{1,200}expand_more\\s*/i, '')
+          .replace(/^正在搜尋來源\\.{0,3}\\s*/i, '')
+          .replace(/^Thoughts\\s*/i, '')
           .replace(/\\n*(?:keep_pin|儲存至記事|Save to note|copy|thumb_up|thumb_down)[\\s\\S]*$/i, '')
           .replace(/\\n(\\d{1,2})\\n/g, '[$1]')
           .trim();
+        const isThinking =
+          hasStop ||
+          onlyThinkingBanner ||
+          !cleaned ||
+          /^(?:正在搜尋來源|思考中|正在產生|正在閱讀|正在整理|Searching|Thinking|Reviewing|Analyzing|Checking|Reading|Gathering|Synthesizing|Finding|Exploring)\\b/i.test(cleaned);
         return {
           title: (document.title || '').replace(/\\s*-\\s*Gemini Notebook.*$|\\s*-\\s*NotebookLM.*$/i, '').trim(),
           pairCount: pairs.length,
