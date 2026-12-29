@@ -88,36 +88,53 @@ class LocalNlmSession {
     }
 
     this.close()
-    const chromeBin = resolveChromeBin()
-    this.port = await getFreePort()
-    this.proc = spawn(
-      chromeBin,
-      [
-        '--headless=new',
-        `--remote-debugging-port=${this.port}`,
-        '--remote-debugging-address=127.0.0.1',
-        `--user-data-dir=${profileDir}`,
-        '--no-first-run',
-        '--no-default-browser-check',
-        '--disable-gpu',
-        targetUrl,
-      ],
-      { stdio: 'ignore' }
-    )
-    this.proc.on('exit', () => {
-      this.proc = null
-      this.ws = null
-    })
-
+    const fixedPort = Number(process.env.NLM_CDP_PORT || 9333)
     let target = null
-    for (let i = 0; i < 24; i++) {
-      await new Promise((r) => setTimeout(r, 500))
-      try {
-        const list = await fetch(`http://127.0.0.1:${this.port}/json/list`).then((r) => r.json())
-        target = list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl)
-        if (target) break
-      } catch {
-        // retry until CDP ready
+
+    // Reuse an already-running isolated NLM headless Chrome on fixedPort if alive (prevents profile lock timeout across poller restarts)
+    try {
+      const existingList = await fetch(`http://127.0.0.1:${fixedPort}/json/list`).then((r) => r.json())
+      target =
+        existingList.find((t) => t.type === 'page' && t.webSocketDebuggerUrl && String(t.url || '').includes(notebookId)) ||
+        existingList.find((t) => t.type === 'page' && t.webSocketDebuggerUrl)
+      if (target) {
+        this.port = fixedPort
+      }
+    } catch {
+      // No existing isolated NLM Chrome on fixedPort; spawn a fresh one below
+    }
+
+    if (!target) {
+      const chromeBin = resolveChromeBin()
+      this.port = fixedPort
+      this.proc = spawn(
+        chromeBin,
+        [
+          '--headless=new',
+          `--remote-debugging-port=${this.port}`,
+          '--remote-debugging-address=127.0.0.1',
+          `--user-data-dir=${profileDir}`,
+          '--no-first-run',
+          '--no-default-browser-check',
+          '--disable-gpu',
+          targetUrl,
+        ],
+        { stdio: 'ignore' }
+      )
+      this.proc.on('exit', () => {
+        this.proc = null
+        this.ws = null
+      })
+
+      for (let i = 0; i < 24; i++) {
+        await new Promise((r) => setTimeout(r, 500))
+        try {
+          const list = await fetch(`http://127.0.0.1:${this.port}/json/list`).then((r) => r.json())
+          target = list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl)
+          if (target) break
+        } catch {
+          // retry until CDP ready
+        }
       }
     }
     if (!target) {

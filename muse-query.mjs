@@ -305,6 +305,9 @@ function isImageGenIntent(text) {
 function buildMusePrompt(cleanQ, hasImage) {
   const q = cleanQ.replace(/\s+/g, ' ')
   const isoNote = '本次為獨立單次查詢，請勿引用先前無關對話；'
+  if (hasImage && isImageGenIntent(q)) {
+    return `${isoNote}請參考我附加的這張圖片，直接生成一張全新精美圖片並附上圖片回覆（不要只給文字描述，請實際生圖）：${q}`
+  }
   if (hasImage) {
     const extraHint = /比價|比价/.test(q)
       ? '請先辨識圖片中的商品名稱、品牌與容量規格，再搜尋台灣常見通路（如 Momo、PChome、蝦皮、好市多或官網）整理目前參考價格區間與購買建議。'
@@ -383,7 +386,7 @@ export async function askMuse(question, opts = {}) {
     // Keep prompt single-line so web composer never splits on newline before submit
     const prompt = buildMusePrompt(cleanQ, Boolean(opts.image?.base64))
 
-    const wantImageGen = !opts.image?.base64 && isImageGenIntent(cleanQ)
+    const wantImageGen = isImageGenIntent(cleanQ)
     const res = await bridge.sendMessage({
       sessionId,
       isPrimary,

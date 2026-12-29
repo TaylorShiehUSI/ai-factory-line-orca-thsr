@@ -154,8 +154,16 @@ async function handleJob(job) {
       const museQuestion = cleanText.replace(/^(?:看圖|看图|muse|問|问|查)\s*/i, '').trim() || cleanText
       console.log(`   ↳ [路由 B+｜看圖意圖｜${museSess.label}] 從 GAS 下載圖片 (${job.imageMessageId}) 並送入專屬 Muse Side Chat...`)
       const image = await fetchJobImage(job.imageMessageId)
-      const museReply = await askMuse(museQuestion, { image, sessionId: museSess.sessionId, isPrimary: museSess.isPrimary })
-      reply = formatMuseLineMessage(cleanText, museReply, true)
+      const out = await askMuse(museQuestion, {
+        image,
+        returnObject: true,
+        sessionId: museSess.sessionId,
+        isPrimary: museSess.isPrimary,
+      })
+      generatedImage = out.generatedImage || null
+      reply = generatedImage
+        ? `🎨 萬能小幫手（看圖＋Muse 生圖）\n💬 需求：${museQuestion.slice(0, 80)}\n${out.text}`
+        : formatMuseLineMessage(cleanText, out.text, true)
     } else if (isTHSRQuery(cleanText)) {
       console.log(`   ↳ [路由 A｜高鐵快車道] 查詢高鐵官方時刻表...`)
       const query = parseQueryText(cleanText)
