@@ -258,15 +258,9 @@ async function attachImageInMemory(image) {
 
 async function extractGeneratedImageAsJpeg(messages) {
   if (!cachedHeadless || !Array.isArray(messages) || !messages.length) return null
-  const recentAst = [...messages].reverse().slice(0, 3).filter((m) => m.role === 'assistant')
-  let imgMedia = null
-  for (const m of recentAst) {
-    const found = (m.media || []).find((x) => x.kind === 'image' && (x.blobUrl || x.path))
-    if (found) {
-      imgMedia = found
-      break
-    }
-  }
+  // Only inspect the VERY LAST assistant message so we never accidentally re-send an older image from earlier turns
+  const lastAst = [...messages].reverse().find((m) => m.role === 'assistant')
+  const imgMedia = (lastAst?.media || []).find((x) => x.kind === 'image' && (x.blobUrl || x.path))
   if (!imgMedia?.blobUrl) return null
 
   // Convert blob (often image/webp) to JPEG in browser memory via Canvas so LINE image message displays universally
@@ -297,7 +291,7 @@ async function extractGeneratedImageAsJpeg(messages) {
 }
 
 function isImageGenIntent(text) {
-  return /生一張|生一张|畫一張|画一张|生成.*(?:圖|图|賀卡|贺卡|卡片|海報|海报)|做一張.*(?:圖|图|賀卡|贺卡|卡片)|賀卡|贺卡/.test(
+  return /生一張|生一张|畫一張|画一张|生成.*(?:圖|图|賀卡|贺卡|卡片|海報|海报)|做一張.*(?:圖|图|賀卡|贺卡|卡片)|賀卡|贺卡|改圖|改图|修圖|修图|改成|換背景|换背景|去背|重畫|重画|轉成.*(?:風格|风格|版)|改為.*(?:風格|风格|版)/.test(
     String(text || '')
   )
 }
@@ -392,17 +386,14 @@ export async function askMuse(question, opts = {}) {
       isPrimary,
       newChat,
       text: prompt,
-      includeMessages: wantImageGen,
+      includeMessages: true, // Always inspect the latest assistant message for any generated/edited image
     })
 
     if (!res?.ok || (!res.reply && !wantImageGen)) {
       throw new Error(res?.error || 'Muse 未回傳有效內容，請稍後再試')
     }
 
-    let generatedImage = null
-    if (wantImageGen) {
-      generatedImage = await extractGeneratedImageAsJpeg(res.messages)
-    }
+    const generatedImage = await extractGeneratedImageAsJpeg(res.messages)
 
     return {
       text: String(res.reply || (generatedImage ? '🎨 圖片已生成完成！' : '')).trim(),
