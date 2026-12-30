@@ -509,6 +509,97 @@ function queryTWSEGas_(text) {
   ].join('\n');
 }
 
+function getLineGroupInfo_(token, groupId) {
+  const id = String(groupId || '').trim();
+  const isRoom = id.indexOf('R') === 0;
+  const info = {
+    id: id,
+    type: isRoom ? 'room' : 'group',
+    active: false,
+    name: isRoom ? '(多人聊天室，LINE無群組名稱)' : '(未知或已退群)',
+    memberCount: null,
+  };
+  if (!token || !id) return info;
+
+  if (!isRoom) {
+    try {
+      const sumRes = UrlFetchApp.fetch('https://api.line.me/v2/bot/group/' + encodeURIComponent(id) + '/summary', {
+        method: 'get',
+        headers: { Authorization: 'Bearer ' + token },
+        muteHttpExceptions: true,
+      });
+      if (sumRes.getResponseCode() === 200) {
+        const sum = JSON.parse(sumRes.getContentText() || '{}');
+        info.active = true;
+        if (sum.groupName) info.name = String(sum.groupName);
+      }
+    } catch (e) {}
+  }
+
+  try {
+    const cntUrl = isRoom
+      ? 'https://api.line.me/v2/bot/room/' + encodeURIComponent(id) + '/members/count'
+      : 'https://api.line.me/v2/bot/group/' + encodeURIComponent(id) + '/members/count';
+    const cntRes = UrlFetchApp.fetch(cntUrl, {
+      method: 'get',
+      headers: { Authorization: 'Bearer ' + token },
+      muteHttpExceptions: true,
+    });
+    if (cntRes.getResponseCode() === 200) {
+      const cnt = JSON.parse(cntRes.getContentText() || '{}');
+      info.active = true;
+      if (typeof cnt.count === 'number') info.memberCount = cnt.count;
+    }
+  } catch (e) {}
+
+  return info;
+}
+
+function listAuthorizedGroups_(props) {
+  const ids = props.allowedGroups || [];
+  const out = [];
+  for (let i = 0; i < ids.length; i++) {
+    out.push(getLineGroupInfo_(props.lineToken, ids[i]));
+  }
+  return out;
+}
+
+function removeAuthorizedGroup_(groupId) {
+  const target = String(groupId || '').trim();
+  if (!target) return { removed: false, remaining: [] };
+  const raw = PropertiesService.getScriptProperties().getProperty('ALLOWED_GROUP_IDS') || '';
+  const list = raw
+    .split(',')
+    .map(function (s) {
+      return s.trim();
+    })
+    .filter(Boolean);
+  const next = list.filter(function (id) {
+    return id !== target;
+  });
+  if (next.length !== list.length) {
+    PropertiesService.getScriptProperties().setProperty('ALLOWED_GROUP_IDS', next.join(','));
+    return { removed: true, remaining: next };
+  }
+  return { removed: false, remaining: list };
+}
+
+function formatGroupListMessage_(groups) {
+  if (!groups || !groups.length) {
+    return '📋 目前沒有任何已授權的群組或聊天室。';
+  }
+  const lines = ['📋 目前已授權群組清單（共 ' + groups.length + ' 組）', '──────────────'];
+  for (let i = 0; i < groups.length; i++) {
+    const g = groups[i];
+    const status = g.active ? '🟢 仍在群' : '🔴 已退群/無權限';
+    const cnt = typeof g.memberCount === 'number' ? '（' + g.memberCount + '人）' : '';
+    lines.push(i + 1 + '. ' + g.name + cnt + '｜' + status + '｜' + g.id.slice(0, 8) + '…');
+  }
+  lines.push('──────────────');
+  lines.push('🧹 清理方式：私聊回覆「小幫手 移除群組 編號」（如：小幫手 移除群組 3），或在該群組內喊「小幫手 解綁群組」。');
+  return lines.join('\n');
+}
+
 /* ============================================================================
  * HTTP ENDPOINTS: Local Pull (doGet) + LINE Webhook & Complete (doPost)
  * ========================================================================== */
@@ -525,7 +616,18 @@ function doGet(e) {
   if (action === 'ping') {
     CacheService.getScriptCache().put(PC_HEARTBEAT_KEY, String(Date.now()), PC_HEARTBEAT_TTL_SEC);
     const busy = Boolean(CacheService.getScriptCache().get(MUSE_LOCK_KEY));
-    return jsonResponse_({ ok: true, service: 'ai-factory-line-queue', version: '7.6', museBusy: busy, ts: new Date().toISOString() });
+    return jsonResponse_({ ok: true, service: 'ai-factory-line-queue', version: '7.7', museBusy: busy, ts: new Date().toISOString() });
+  }
+
+  if (action === 'groups') {
+    const groups = listAuthorizedGroups_(props);
+    return jsonResponse_({ ok: true, count: groups.length, groups: groups });
+  }
+
+  if (action === 'removeGroup') {
+    const gid = (e && e.parameter && e.parameter.groupId) || '';
+    const res = removeAuthorizedGroup_(gid);
+    return jsonResponse_({ ok: true, removed: res.removed, remainingCount: res.remaining.length });
   }
 
   // Secure image proxy: local poller fetches LINE image bytes via GAS so LINE token never leaves GAS
@@ -676,13 +778,20 @@ function doPost(e) {
 
   for (let idx = 0; idx < events.length; idx++) {
     const ev = events[idx];
-    if (ev.type !== 'message' || !ev.message) continue;
     const source = ev.source || {};
     const sourceType = source.type || 'user';
     const userId = source.userId || '';
     const groupId = source.groupId || source.roomId || '';
     const targetId = groupId || userId;
     const replyToken = ev.replyToken || '';
+
+    // Auto-unbind when Bot leaves or is removed from a group/room
+    if (ev.type === 'leave' && groupId) {
+      removeAuthorizedGroup_(groupId);
+      continue;
+    }
+
+    if (ev.type !== 'message' || !ev.message) continue;
     const isOwner = props.allowedUsers.length > 0 && props.allowedUsers.indexOf(userId) !== -1;
 
     // --- Silent Image Memory (zero spam on morning greetings / life photos) ---
@@ -716,6 +825,16 @@ function doPost(e) {
         );
         continue;
       }
+      if (/^(?:小幫手|萬能小幫手)\s*解綁群組$/.test(text)) {
+        if (!isOwner) continue;
+        const r = removeAuthorizedGroup_(groupId);
+        lineReply_(
+          props.lineToken,
+          replyToken,
+          r.removed ? '🧹 已將本群組從授權白名單移除，小幫手不再回應本群組訊息。' : 'ℹ️ 本群組原本就未在授權白名單中。'
+        );
+        continue;
+      }
       if (props.allowedGroups.indexOf(groupId) === -1) continue;
       if (!GROUP_WAKE_REGEX.test(text)) continue;
     } else {
@@ -726,6 +845,36 @@ function doPost(e) {
     }
 
     const cleanText = stripWakePrefix_(text);
+
+    // Owner-only group management commands (works in 1-on-1 or authorized group)
+    if (isOwner && /^(?:查群組清單|查群組|群組清單)$/.test(cleanText)) {
+      const groups = listAuthorizedGroups_(props);
+      lineReply_(props.lineToken, replyToken, formatGroupListMessage_(groups));
+      continue;
+    }
+    const rmMatch = isOwner ? cleanText.match(/^移除群組\s+([A-Za-z0-9]+)$/) : null;
+    if (rmMatch) {
+      const tokenArg = rmMatch[1];
+      let targetRemoveId = '';
+      if (/^\d+$/.test(tokenArg)) {
+        const idxNum = Number(tokenArg) - 1;
+        if (idxNum >= 0 && idxNum < props.allowedGroups.length) targetRemoveId = props.allowedGroups[idxNum];
+      } else {
+        targetRemoveId =
+          props.allowedGroups.find(function (id) {
+            return id === tokenArg || id.indexOf(tokenArg) === 0;
+          }) || '';
+      }
+      if (!targetRemoveId) {
+        lineReply_(props.lineToken, replyToken, '❌ 找不到對應群組「' + tokenArg + '」，請先輸入「小幫手 查群組清單」確認編號。');
+      } else {
+        const info = getLineGroupInfo_(props.lineToken, targetRemoveId);
+        removeAuthorizedGroup_(targetRemoveId);
+        lineReply_(props.lineToken, replyToken, '🧹 已從白名單移除：' + info.name + '（' + targetRemoveId.slice(0, 8) + '…）');
+      }
+      continue;
+    }
+
     const isApprovalCmd = /^(?:允許|允许|allow|拒絕|拒绝|deny)$/i.test(cleanText);
 
     // Owner-only security gate for remote Muse web-access Allow/Deny
