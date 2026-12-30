@@ -584,6 +584,22 @@ function removeAuthorizedGroup_(groupId) {
   return { removed: false, remaining: list };
 }
 
+function lineLeaveGroupOrRoom_(token, targetId) {
+  const id = String(targetId || '').trim();
+  if (!token || !id) return { ok: false, code: 0 };
+  const isRoom = id.indexOf('R') === 0;
+  const url = isRoom
+    ? 'https://api.line.me/v2/bot/room/' + encodeURIComponent(id) + '/leave'
+    : 'https://api.line.me/v2/bot/group/' + encodeURIComponent(id) + '/leave';
+  const res = UrlFetchApp.fetch(url, {
+    method: 'post',
+    headers: { Authorization: 'Bearer ' + token },
+    muteHttpExceptions: true,
+  });
+  const code = res.getResponseCode();
+  return { ok: code >= 200 && code < 300, code: code };
+}
+
 function formatGroupListMessage_(groups) {
   if (!groups || !groups.length) {
     return '📋 目前沒有任何已授權的群組或聊天室。';
@@ -596,7 +612,10 @@ function formatGroupListMessage_(groups) {
     lines.push(i + 1 + '. ' + g.name + cnt + '｜' + status + '｜' + g.id.slice(0, 8) + '…');
   }
   lines.push('──────────────');
-  lines.push('🧹 清理方式：私聊回覆「小幫手 移除群組 編號」（如：小幫手 移除群組 3），或在該群組內喊「小幫手 解綁群組」。');
+  lines.push('🧹 私聊清理指令（僅限本人）：');
+  lines.push('• 小幫手 移除群組 編號 → 只停用不退群');
+  lines.push('• 小幫手 退出群組 編號 → 停用＋自動退群');
+  lines.push('• 群內亦可喊「小幫手 解綁群組」或「小幫手 退出群組」');
   return lines.join('\n');
 }
 
@@ -616,7 +635,7 @@ function doGet(e) {
   if (action === 'ping') {
     CacheService.getScriptCache().put(PC_HEARTBEAT_KEY, String(Date.now()), PC_HEARTBEAT_TTL_SEC);
     const busy = Boolean(CacheService.getScriptCache().get(MUSE_LOCK_KEY));
-    return jsonResponse_({ ok: true, service: 'ai-factory-line-queue', version: '7.7', museBusy: busy, ts: new Date().toISOString() });
+    return jsonResponse_({ ok: true, service: 'ai-factory-line-queue', version: '7.8', museBusy: busy, ts: new Date().toISOString() });
   }
 
   if (action === 'groups') {
@@ -831,8 +850,15 @@ function doPost(e) {
         lineReply_(
           props.lineToken,
           replyToken,
-          r.removed ? '🧹 已將本群組從授權白名單移除，小幫手不再回應本群組訊息。' : 'ℹ️ 本群組原本就未在授權白名單中。'
+          r.removed ? '🧹 已將本群組從授權白名單移除（僅靜音停用，不退群）。' : 'ℹ️ 本群組原本就未在授權白名單中。'
         );
+        continue;
+      }
+      if (/^(?:小幫手|萬能小幫手)\s*退出群組$/.test(text)) {
+        if (!isOwner) continue;
+        removeAuthorizedGroup_(groupId);
+        lineReply_(props.lineToken, replyToken, '👋 已解除本群組授權並自動退出群組，後會有期！');
+        lineLeaveGroupOrRoom_(props.lineToken, groupId);
         continue;
       }
       if (props.allowedGroups.indexOf(groupId) === -1) continue;
@@ -852,9 +878,10 @@ function doPost(e) {
       lineReply_(props.lineToken, replyToken, formatGroupListMessage_(groups));
       continue;
     }
-    const rmMatch = isOwner ? cleanText.match(/^移除群組\s+([A-Za-z0-9]+)$/) : null;
+    const rmMatch = isOwner ? cleanText.match(/^(移除群組|退出群組)\s+([A-Za-z0-9]+)$/) : null;
     if (rmMatch) {
-      const tokenArg = rmMatch[1];
+      const wantLeave = rmMatch[1] === '退出群組';
+      const tokenArg = rmMatch[2];
       let targetRemoveId = '';
       if (/^\d+$/.test(tokenArg)) {
         const idxNum = Number(tokenArg) - 1;
@@ -870,7 +897,16 @@ function doPost(e) {
       } else {
         const info = getLineGroupInfo_(props.lineToken, targetRemoveId);
         removeAuthorizedGroup_(targetRemoveId);
-        lineReply_(props.lineToken, replyToken, '🧹 已從白名單移除：' + info.name + '（' + targetRemoveId.slice(0, 8) + '…）');
+        if (wantLeave) {
+          const lv = lineLeaveGroupOrRoom_(props.lineToken, targetRemoveId);
+          lineReply_(
+            props.lineToken,
+            replyToken,
+            '👋 已解綁並退出：' + info.name + '（' + targetRemoveId.slice(0, 8) + '…｜leave ' + (lv.ok ? '成功' : 'HTTP ' + lv.code) + '）'
+          );
+        } else {
+          lineReply_(props.lineToken, replyToken, '🧹 已從白名單移除（僅停用不退群）：' + info.name + '（' + targetRemoveId.slice(0, 8) + '…）');
+        }
       }
       continue;
     }
