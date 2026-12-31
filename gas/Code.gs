@@ -147,7 +147,8 @@ const THSR_STATIONS_ = [
 
 function isTHSRQuery_(text) {
   const raw = String(text || '').trim();
-  if (!raw) return false;
+  if (!raw || raw.length > 80 || raw.indexOf('\n') !== -1) return false;
+  if (/^(?:總結|总结|摘要|整理|分析|幫我總結|幫我整理|幫我看|看一下|翻譯|翻译|改寫|改写|評一下|评一下)/.test(raw)) return false;
   if (/台鐵|臺鐵|台铁|火車|火车|自強|區間|莒光|普悠瑪|太魯閣|客運|公車|捷運|飛機|航班/.test(raw) && !/高鐵|高铁/.test(raw)) return false;
   if (/^(?:muse|問|问)\s+/i.test(raw) && !/高鐵|高铁/.test(raw)) return false;
   if (/^(?:查高鐵|查高铁|高鐵|高铁)/.test(raw)) return true;
@@ -400,7 +401,8 @@ const TWSE_ALIASES_ = {
 
 function isTWSEQuery_(text) {
   const raw = String(text || '').trim();
-  if (!raw) return false;
+  if (!raw || raw.length > 60 || raw.indexOf('\n') !== -1) return false;
+  if (/^(?:總結|总结|摘要|整理|分析|幫我總結|幫我整理|幫我看|看一下|翻譯|翻译|改寫|改写|評一下|评一下)/.test(raw)) return false;
   if (/大盤|加權指數|台股指數|台灣大盤|十年線|五年線|半年線|年線|季線|月線/.test(raw)) return true;
   if (/(?:股價|行情|現價|收盤價|台股)\s*\d{4,6}[A-Z]?/i.test(raw)) return true;
   if (/\d{4,6}\s*(?:股價|行情|現價|收盤)/.test(raw)) return true;
@@ -635,7 +637,7 @@ function doGet(e) {
   if (action === 'ping') {
     CacheService.getScriptCache().put(PC_HEARTBEAT_KEY, String(Date.now()), PC_HEARTBEAT_TTL_SEC);
     const busy = Boolean(CacheService.getScriptCache().get(MUSE_LOCK_KEY));
-    return jsonResponse_({ ok: true, service: 'ai-factory-line-queue', version: '7.8', museBusy: busy, ts: new Date().toISOString() });
+    return jsonResponse_({ ok: true, service: 'ai-factory-line-queue', version: '7.9', museBusy: busy, ts: new Date().toISOString() });
   }
 
   if (action === 'groups') {

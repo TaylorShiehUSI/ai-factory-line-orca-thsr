@@ -29,7 +29,8 @@ function fmtSigned(n, digits = 2) {
 
 export function isTWSEQuery(text) {
   const raw = String(text || '').trim()
-  if (!raw) return false
+  if (!raw || raw.length > 60 || raw.includes('\n')) return false
+  if (/^(?:總結|总结|摘要|整理|分析|幫我總結|幫我整理|幫我看|看一下|翻譯|翻译|改寫|改写|評一下|评一下)/.test(raw)) return false
   // Match TAIEX / market index / moving averages queries
   if (/大盤|加權指數|台股指數|台灣大盤|十年線|五年線|半年線|年線|季線|月線/.test(raw)) return true
   // Match explicit stock price queries like "股價 2330", "查 0050", "台積電股價"
